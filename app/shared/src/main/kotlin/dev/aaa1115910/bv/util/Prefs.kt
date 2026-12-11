@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import de.schnettler.datastore.manager.PreferenceRequest
 import dev.aaa1115910.biliapi.entity.ApiType
+import dev.aaa1115910.biliapi.http.SponsorBlockHttpApi
 import dev.aaa1115910.biliapi.http.util.generateBuvid
 import dev.aaa1115910.bv.BVApp
 import dev.aaa1115910.bv.entity.AuthData
@@ -1383,5 +1384,5 @@ object PrefKeys {
     val prefDynamicDefaultTabRequest = PreferenceRequest(prefDynamicDefaultTabKey, DynamicTabType.All.value)
     val prefEnableSponsorBlockRequest = PreferenceRequest(prefEnableSponsorBlockKey, false)
     val prefSponsorBlockSkipModeRequest = PreferenceRequest(prefSponsorBlockSkipModeKey, SponsorBlockSkipMode.Manual.value)
-    val prefSponsorBlockApiServerRequest = PreferenceRequest(prefSponsorBlockApiServerKey, "bsbsb.top")
+    val prefSponsorBlockApiServerRequest = PreferenceRequest(prefSponsorBlockApiServerKey, SponsorBlockHttpApi.DEFAULT_HOST)
 }

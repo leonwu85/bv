@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -16,54 +20,56 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.RadioButton
 import androidx.tv.material3.Text
 import dev.aaa1115910.biliapi.http.ServerStatus
 import dev.aaa1115910.biliapi.http.SponsorBlockHttpApi
 import dev.aaa1115910.bv.R
 import dev.aaa1115910.bv.player.entity.SponsorBlockSkipMode
+import dev.aaa1115910.bv.settings.rememberSponsorBlockServerOptions
 import dev.aaa1115910.bv.tv.component.TvAlertDialog
 import dev.aaa1115910.bv.tv.component.settings.SettingListItem
 import dev.aaa1115910.bv.tv.component.settings.SettingListItemWithDialog
 import dev.aaa1115910.bv.tv.component.settings.SettingSwitchListItem
 import dev.aaa1115910.bv.util.Prefs
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import dev.aaa1115910.bv.util.isDpadDown
+import dev.aaa1115910.bv.util.isKeyDown
 
 @Composable
 fun SponsorBlockSetting(
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var enableSponsorBlock by remember { mutableStateOf(Prefs.enableSponsorBlock) }
     var skipMode by remember { mutableStateOf(Prefs.sponsorBlockSkipMode) }
     var apiServer by remember { mutableStateOf(Prefs.sponsorBlockApiServer) }
     var serverStatus by remember { mutableStateOf<ServerStatus>(ServerStatus.Checking) }
     var showApiServerEditDialog by remember { mutableStateOf(false) }
+    var showServerList by remember { mutableStateOf(false) }
+    var statusRefresh by remember { mutableStateOf(0) }
 
-    suspend fun refreshServerStatus() {
+    LaunchedEffect(apiServer, statusRefresh) {
         serverStatus = ServerStatus.Checking
-        serverStatus = withContext(Dispatchers.IO) {
-            SponsorBlockHttpApi.updateBaseUrl(apiServer)
-            SponsorBlockHttpApi.checkServerStatus()
-        }
+        serverStatus = SponsorBlockHttpApi.checkServerStatus(apiServer)
     }
 
-    LaunchedEffect(Unit) {
-        refreshServerStatus()
+    fun selectServer(address: String) {
+        Prefs.sponsorBlockApiServer = address
+        apiServer = address
     }
 
     Column(
@@ -85,7 +91,7 @@ fun SponsorBlockSetting(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "官方网站: https://www.bsbsb.top/",
+            text = "服务器列表 ${stringResource(R.string.settings_sponsor_block_server_list_url)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(horizontal = 16.dp)
@@ -131,15 +137,22 @@ fun SponsorBlockSetting(
             }
             item {
                 SettingListItem(
-                    title = stringResource(R.string.settings_sponsor_block_api_server_title),
+                    title = "选择服务器",
                     supportText = stringResource(R.string.settings_sponsor_block_api_server_text, apiServer),
+                    onClick = { showServerList = true }
+                )
+            }
+            item {
+                SettingListItem(
+                    title = stringResource(R.string.settings_sponsor_block_api_server_title),
+                    supportText = "手动输入地址，留空恢复默认服务器",
                     onClick = { showApiServerEditDialog = true }
                 )
             }
             item {
                 ServerStatusListItem(
                     status = serverStatus,
-                    onRefresh = { scope.launch { refreshServerStatus() } }
+                    onRefresh = { statusRefresh++ }
                 )
             }
         }
@@ -149,13 +162,37 @@ fun SponsorBlockSetting(
         show = showApiServerEditDialog,
         onHideDialog = { showApiServerEditDialog = false },
         apiServer = apiServer,
-        onApiServerChange = { newServer ->
-            apiServer = newServer
-            Prefs.sponsorBlockApiServer = newServer
-            SponsorBlockHttpApi.updateBaseUrl(newServer)
-            scope.launch { refreshServerStatus() }
-        }
+        onApiServerChange = ::selectServer
     )
+    if (showServerList) {
+        var refreshKey by remember { mutableStateOf(0) }
+        val options = rememberSponsorBlockServerOptions(apiServer, refreshKey)
+        TvAlertDialog(
+            onDismissRequest = { showServerList = false },
+            title = { Text("选择服务器") },
+            text = {
+                Column {
+                    if (options.refreshFailed) Text("列表更新失败，显示已有节点")
+                    LazyColumn(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.45f).dp)) {
+                        items(options.entries, key = { it.address }) { option ->
+                            ListItem(
+                                selected = option.selected,
+                                onClick = {
+                                    selectServer(option.address)
+                                    showServerList = false
+                                },
+                                headlineContent = { Text(option.address) },
+                                supportingContent = { Text(option.detail) },
+                                trailingContent = { RadioButton(selected = option.selected, onClick = null) }
+                            )
+                        }
+                    }
+                }
+            },
+            dismissButton = { OutlinedButton(onClick = { refreshKey++ }) { Text("重新测速") } },
+            confirmButton = { Button(onClick = { showServerList = false }) { Text("关闭") } }
+        )
+    }
 }
 
 @Composable
@@ -165,7 +202,7 @@ private fun ServerStatusListItem(
     onRefresh: () -> Unit
 ) {
     val (statusText, statusColor) = when (status) {
-        is ServerStatus.Connected -> stringResource(R.string.settings_sponsor_block_server_status_connected) to
+        is ServerStatus.Connected -> stringResource(R.string.settings_sponsor_block_server_status_connected, status.latencyMs) to
                 MaterialTheme.colorScheme.primary
         is ServerStatus.Error -> stringResource(R.string.settings_sponsor_block_server_status_error, status.message) to
                 MaterialTheme.colorScheme.error
@@ -213,6 +250,12 @@ private fun ApiServerEditDialog(
     var serverString by remember(show) { mutableStateOf(apiServer) }
 
     if (show) {
+        val confirmFocus = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        fun focusConfirm() {
+            keyboard?.hide()
+            confirmFocus.requestFocus()
+        }
         TvAlertDialog(
             modifier = modifier,
             title = { Text(text = stringResource(R.string.settings_sponsor_block_api_server_title)) },
@@ -221,15 +264,22 @@ private fun ApiServerEditDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(
+                        modifier = Modifier.onPreviewKeyEvent { event ->
+                            if (!event.isDpadDown()) return@onPreviewKeyEvent false
+                            if (event.isKeyDown()) focusConfirm()
+                            true
+                        },
                         value = serverString,
                         onValueChange = { serverString = it },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusConfirm() }),
                         singleLine = true,
                         maxLines = 1,
                         shape = MaterialTheme.shapes.medium,
-                        placeholder = { Text(text = "bsbsb.top") }
+                        placeholder = { Text(text = SponsorBlockHttpApi.DEFAULT_HOST) }
                     )
                     Text(
-                        text = stringResource(R.string.settings_sponsor_block_api_server_hint),
+                        text = stringResource(R.string.settings_sponsor_block_api_server_hint, SponsorBlockHttpApi.DEFAULT_HOST),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
@@ -237,13 +287,13 @@ private fun ApiServerEditDialog(
             },
             onDismissRequest = onHideDialog,
             confirmButton = {
-                Button(onClick = {
+                Button(modifier = Modifier.focusRequester(confirmFocus), onClick = {
                     onApiServerChange(
                         serverString
                             .trim()
                             .replace("\n", "")
                             .trimEnd('/')
-                            .ifBlank { "bsbsb.top" }
+                            .ifBlank { SponsorBlockHttpApi.DEFAULT_HOST }
                     )
                     onHideDialog()
                 }) {

@@ -4213,9 +4213,8 @@ class VideoPlayerV3ViewModel(
         sponsorSegmentsJob?.cancel()
         if (!enableSponsorBlock || currentPlaybackOffline) return
         val sessionToken = vodPlaybackSessionToken
-        SponsorBlockHttpApi.updateBaseUrl(settings.sponsorBlockApiServer)
         sponsorSegmentsJob = viewModelScope.launch(Dispatchers.IO) {
-            val result = SponsorBlockHttpApi.getSkipSegments(bvid, cid, listOf("sponsor"))
+            val result = SponsorBlockHttpApi.getSkipSegments(bvid, cid, listOf("sponsor"), settings.sponsorBlockApiServer)
             withContext(Dispatchers.Main.immediate) {
                 if (!isVodPlaybackSessionActive(sessionToken) || currentCid != cid || currentPlaybackOffline) return@withContext
                 result.onSuccess { sponsorSegments = it }

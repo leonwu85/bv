@@ -25,6 +25,7 @@ import dev.aaa1115910.bv.entity.db.UserDB
 import dev.aaa1115910.bv.network.HttpServer
 import dev.aaa1115910.bv.network.WebDeviceCookieSync
 import dev.aaa1115910.bv.repository.UserRepository
+import dev.aaa1115910.bv.settings.SponsorBlockServerMigration
 import dev.aaa1115910.bv.util.BlacklistUtil
 import dev.aaa1115910.bv.util.CoilConfig
 import dev.aaa1115910.bv.util.DeviceUtil
@@ -207,7 +208,10 @@ class BVApp : Application() {
     }
 }
 
-val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "Settings")
+val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "Settings",
+    produceMigrations = { listOf(SponsorBlockServerMigration) }
+)
 
 @Module
 @Configuration

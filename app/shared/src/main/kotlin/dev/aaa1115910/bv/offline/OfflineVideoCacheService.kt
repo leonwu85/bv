@@ -708,8 +708,10 @@ class OfflineVideoCacheService(
 
         val existing = readEntry(entryDir(target.aid, target.cid))
         val sponsors = if (target.epId == null && PlayerSettingsProvider.current.enableSponsorBlock) {
-            SponsorBlockHttpApi.updateBaseUrl(PlayerSettingsProvider.current.sponsorBlockApiServer)
-            SponsorBlockHttpApi.getSkipSegments(target.bvid.ifBlank { AvBvConverter.av2bv(target.aid) }, target.cid, listOf("sponsor"))
+            SponsorBlockHttpApi.getSkipSegments(
+                target.bvid.ifBlank { AvBvConverter.av2bv(target.aid) }, target.cid,
+                listOf("sponsor"), PlayerSettingsProvider.current.sponsorBlockApiServer
+            )
                 .getOrElse { error ->
                     if (error is CancellationException) throw error
                     logger.warn(error) { "Keep cached SponsorBlock metadata after refresh failure" }
@@ -1348,8 +1350,9 @@ class OfflineVideoCacheService(
             val newSponsorSegments: List<SponsorSegment>?
             val newClips: List<ClipInfo>?
             if (entry.epId == null) {
-                SponsorBlockHttpApi.updateBaseUrl(PlayerSettingsProvider.current.sponsorBlockApiServer)
-                newSponsorSegments = SponsorBlockHttpApi.getSkipSegments(entry.bvid, cid, listOf("sponsor")).getOrThrow()
+                newSponsorSegments = SponsorBlockHttpApi.getSkipSegments(
+                    entry.bvid, cid, listOf("sponsor"), PlayerSettingsProvider.current.sponsorBlockApiServer
+                ).getOrThrow()
                 newClips = null
             } else {
                 newSponsorSegments = null

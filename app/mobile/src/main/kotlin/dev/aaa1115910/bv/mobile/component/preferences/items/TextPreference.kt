@@ -17,7 +17,7 @@ import dev.aaa1115910.bv.mobile.component.preferences.PreferenceGroupScope
 import dev.aaa1115910.bv.mobile.theme.BVMobileTheme
 
 @Composable
-private fun TextPreference(
+internal fun TextPreference(
     modifier: Modifier = Modifier,
     title: String,
     summary: String? = null,

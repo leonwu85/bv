@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import de.schnettler.datastore.manager.PreferenceRequest
 import dev.aaa1115910.biliapi.entity.ApiType
+import dev.aaa1115910.biliapi.http.SponsorBlockHttpApi
 import dev.aaa1115910.bv.BVApp
 import dev.aaa1115910.bv.entity.CdnService
 import dev.aaa1115910.bv.entity.LiveQualityPreference
@@ -719,7 +720,7 @@ object MobilePrefKeys {
     val showHighEnergyProgressRequest = PreferenceRequest(showHighEnergyProgressKey, true)
     val enableSponsorBlockRequest = PreferenceRequest(enableSponsorBlockKey, false)
     val sponsorBlockSkipModeRequest = PreferenceRequest(sponsorBlockSkipModeKey, SponsorBlockSkipMode.Auto.value)
-    val sponsorBlockApiServerRequest = PreferenceRequest(sponsorBlockApiServerKey, "bsbsb.top")
+    val sponsorBlockApiServerRequest = PreferenceRequest(sponsorBlockApiServerKey, SponsorBlockHttpApi.DEFAULT_HOST)
     val portraitVideoFixModeRequest = PreferenceRequest(portraitVideoFixModeKey, PortraitVideoFixMode.None.value)
     val playerDefaultStartPositionRequest = PreferenceRequest(playerDefaultStartPositionKey, PlayerDefaultStartPosition.History.value)
     val playerShowDebugInfoRequest = PreferenceRequest(playerShowDebugInfoKey, false)
