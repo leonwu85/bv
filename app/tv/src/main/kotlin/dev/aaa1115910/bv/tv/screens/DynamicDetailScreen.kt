@@ -1,6 +1,5 @@
 package dev.aaa1115910.bv.tv.screens
 
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -61,7 +60,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +85,7 @@ import dev.aaa1115910.bv.tv.component.CommentImagePreviewDialog
 import dev.aaa1115910.bv.tv.component.CommentPanel
 import dev.aaa1115910.bv.tv.component.TvDynamicImageUseCase
 import dev.aaa1115910.bv.tv.component.TvSafeDynamicImage
+import dev.aaa1115910.bv.tv.util.requireTvActivity
 import dev.aaa1115910.bv.util.fInfo
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
@@ -101,11 +100,10 @@ private val logger = KotlinLogging.logger {}
 fun DynamicDetailScreen(
     modifier: Modifier = Modifier,
     dynamicId: String,
+    fullText: Boolean,
     dynamicDetailViewModel: DynamicDetailViewModel = koinViewModel()
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val dynamicItem = dynamicDetailViewModel.dynamicItem
     var isLoading by remember { mutableStateOf(true) }
@@ -116,13 +114,15 @@ fun DynamicDetailScreen(
     var imagePreviewIndex by remember { mutableIntStateOf(0) }
     var suppressConfirmKeyUp by remember { mutableStateOf(false) }
 
-    LaunchedEffect(dynamicId) {
+    LaunchedEffect(dynamicId, fullText) {
         logger.fInfo { "Loading dynamic detail for id: $dynamicId" }
         dynamicDetailViewModel.dynamicId = dynamicId
         dynamicDetailViewModel.loadDynamic()
         isLoading = false
 
-        dynamicDetailViewModel.loadArticleContent((context as android.app.Activity).intent.getBooleanExtra("fullText", false))
+        if (dynamicDetailViewModel.dynamicItem != null) {
+            dynamicDetailViewModel.loadArticleContent(fullText)
+        }
     }
 
     val contentFocusRequester = remember { FocusRequester() }
@@ -141,8 +141,8 @@ fun DynamicDetailScreen(
     }
 
     // 初始焦点请求到内容区域
-    LaunchedEffect(isLoading) {
-        if (!isLoading) {
+    LaunchedEffect(isLoading, dynamicItem != null) {
+        if (!isLoading && dynamicItem != null) {
             contentFocusRequester.requestFocus()
         }
     }
@@ -255,7 +255,18 @@ fun DynamicDetailScreen(
                     .padding(paddingValues),
                 contentAlignment = Alignment.Center
             ) {
-                Text("动态不存在或已删除", style = MaterialTheme.typography.bodyLarge)
+                val activity = requireTvActivity()
+                val back = remember { FocusRequester() }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text("动态加载失败或已删除", style = MaterialTheme.typography.bodyLarge)
+                    Button(onClick = { activity.finish() }, modifier = Modifier.focusRequester(back)) {
+                        Text("返回", color = LocalContentColor.current)
+                    }
+                }
+                LaunchedEffect(back) { back.requestFocus() }
             }
         } else {
             Column(

@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import dev.aaa1115910.bv.tv.activities.TvComponentActivity
-import androidx.activity.compose.setContent
 import dev.aaa1115910.bv.tv.screens.DynamicDetailScreen
 import dev.aaa1115910.bv.ui.theme.BVTheme
 
@@ -29,9 +28,10 @@ class DynamicDetailActivity : TvComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dynamicId = intent.getStringExtra("dynamicId") ?: ""
+        val fullText = intent.getBooleanExtra("fullText", false)
         setContent {
             BVTheme {
-                DynamicDetailScreen(dynamicId = dynamicId)
+                DynamicDetailScreen(dynamicId = dynamicId, fullText = fullText)
                 intent.commentAnchor()?.let { CommentLinkDialog(it, dynamicId = intent.getStringExtra("dynamicId")) }
             }
         }
