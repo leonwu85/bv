@@ -27,7 +27,6 @@ import dev.aaa1115910.bv.player.autoplay.toInteractivePlaybackContextOrNull
 import dev.aaa1115910.bv.player.autoplay.toRelatedVideoCardDataList
 import dev.aaa1115910.bv.player.autoplay.toVideoListForTargetCid
 import dev.aaa1115910.bv.entity.carddata.VideoCardData
-import dev.aaa1115910.bv.player.entity.VideoListUgcEpisode
 import dev.aaa1115910.bv.offline.OfflineVideoCacheEntry
 import dev.aaa1115910.bv.repository.LocalUserBlockRepository
 import dev.aaa1115910.bv.repository.observeList
@@ -203,15 +202,6 @@ class VideoDetailViewModel(
             upFollowing = null
             upRelationLoading = false
             relatedVideos.clear()
-            videoInfoRepository.videoList.clear()
-            videoInfoRepository.videoList.addAll(entries.filter { it.groupKey == entry.groupKey }.mapIndexed { index, cached ->
-                VideoListUgcEpisode(
-                    aid = cached.aid, cid = cached.cid, title = cached.title,
-                    partTitle = cached.displayTitle, index = index, cover = cached.cover,
-                    duration = (cached.durationMs / 1000L).toInt(), viewCount = 0,
-                    danmakuCount = cached.danmakuCount
-                )
-            })
         }
     }
 

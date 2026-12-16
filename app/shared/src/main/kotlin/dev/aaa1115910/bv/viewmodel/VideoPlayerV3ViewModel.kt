@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.viewmodel
 
+import dev.aaa1115910.bv.offline.resolveOfflineSource
+import dev.aaa1115910.bv.offline.OfflinePlaybackQueue
 import dev.aaa1115910.bv.player.autoplay.withPlayableUgcPages
 import android.app.ActivityManager
 import android.content.Context
@@ -102,7 +104,6 @@ import dev.aaa1115910.bv.player.entity.LiveCodec
 import dev.aaa1115910.bv.player.entity.LiveStreamLine
 import dev.aaa1115910.bv.player.entity.VideoListInteractiveNode
 import dev.aaa1115910.bv.player.entity.VideoListItemData
-import dev.aaa1115910.bv.player.entity.VideoListUgcEpisode
 import dev.aaa1115910.bv.player.entity.findNextVideoListItem
 import dev.aaa1115910.bv.player.entity.VideoPlayerViewPoint
 import dev.aaa1115910.bv.player.entity.VideoRotation
@@ -714,6 +715,8 @@ class VideoPlayerV3ViewModel(
         private set
     private var resolvedVodStartPositionSessionToken = 0L
     private val danmakuPlayerDataMutex = Mutex()
+    var offlineQueue by mutableStateOf<OfflinePlaybackQueue?>(null)
+        private set
     var currentPlaybackOffline by mutableStateOf(false)
         private set
 
@@ -902,7 +905,7 @@ class VideoPlayerV3ViewModel(
     }
 
     fun prepareAutoPlayTarget(candidate: AutoPlayCandidate?) {
-        if (candidate == null || isLive) {
+        if (candidate == null || isLive || offlineQueue != null) {
             invalidatePreparedAutoPlayTarget()
             return
         }
@@ -957,7 +960,7 @@ class VideoPlayerV3ViewModel(
     }
 
     fun prefetchPreparedAutoPlayTarget(candidate: AutoPlayCandidate?) {
-        if (candidate == null || isLive) return
+        if (candidate == null || isLive || offlineQueue != null) return
 
         prepareAutoPlayTarget(candidate)
 
@@ -1002,7 +1005,7 @@ class VideoPlayerV3ViewModel(
     }
 
     suspend fun consumePreparedAutoPlayTarget(candidate: AutoPlayCandidate): Boolean {
-        if (isLive) return false
+        if (isLive || offlineQueue != null) return false
 
         val prepareToken = autoPlayPrepareToken
         val transitionContext = awaitPreparedAutoPlayTransitionContext(candidate, prepareToken)
@@ -1371,6 +1374,7 @@ class VideoPlayerV3ViewModel(
         currentVideoWidth = 0
         currentVideoHeight = 0
         currentPlaybackOffline = false
+        offlineQueue = null
         lastPlayed = 0
         needPay = false
         showBuffering = false
@@ -1434,6 +1438,17 @@ class VideoPlayerV3ViewModel(
         forceStartPlayback: Boolean = false,
         preferOfflineCache: Boolean = false,
     ) {
+        // Manual selection, sequential playback and looping all arrive here.
+        val queue = offlineQueue
+        val useOfflinePlaybackSource = queue != null || preferOfflineCache
+        if (queue != null) {
+            val entry = queue.entry(avid, cid)
+            if (entry == null) {
+                offlinePlaybackFailure()
+                return
+            }
+            applyOfflineMetadata(entry)
+        }
         val manualPlaybackRequestedBeforeInitialLoad =
             vodPlaybackSessionToken == 0L && manualVodPlaybackRequested
         vodLoadJob?.cancel()
@@ -1458,12 +1473,12 @@ class VideoPlayerV3ViewModel(
         resolvedVodStartPositionSessionToken = playbackSessionToken
         val videoChanged = currentAid != avid || currentCid != cid
         val lastPlayEnabledSubtitle = currentSubtitleId != -1L
-        if (videoChanged || preferOfflineCache) {
+        if (videoChanged || useOfflinePlaybackSource) {
             resetVodBufferRecovery()
         }
         pendingVodPlaybackSource = null
         manualVodPlaybackRequested =
-            settings.autoPlay || forceStartPlayback || manualPlaybackRequestedBeforeInitialLoad
+            settings.autoPlay || forceStartPlayback || queue != null || manualPlaybackRequestedBeforeInitialLoad
         if (!settings.autoPlay) {
             runCatching {
                 videoPlayer?.stop()
@@ -1518,7 +1533,6 @@ class VideoPlayerV3ViewModel(
                 logger.info { "Subtitle is enabled, next video will enable subtitle automatic" }
             }
 
-            val useOfflinePlaybackSource = preferOfflineCache && offlineVideoCacheService.getCompletedEntry(avid, cid) != null
             if (!useOfflinePlaybackSource) {
                 if (updateSubtitle(avid, cid, playbackSessionToken)) {
                     withContext(Dispatchers.Main) {
@@ -1540,7 +1554,7 @@ class VideoPlayerV3ViewModel(
                 initialSeekPositionMs = initialSeekPositionMs,
                 playbackSessionToken = playbackSessionToken,
                 preparedPlayData = preparedPlayData,
-                preferOfflineCache = preferOfflineCache,
+                preferOfflineCache = useOfflinePlaybackSource,
             )
             ensureVodPlaybackSessionActive(playbackSessionToken)
             if (playUrlLoaded && !useOfflinePlaybackSource) {
@@ -1752,45 +1766,35 @@ class VideoPlayerV3ViewModel(
     fun offlineCacheStateOf(aid: Long, cid: Long): OfflineVideoCacheTaskState =
         offlineVideoCacheService.stateOf(aid, cid)
 
-    fun completedOfflineCacheEntry(aid: Long, cid: Long): OfflineVideoCacheEntry? =
-        offlineVideoCacheService.getCompletedEntry(aid, cid)
+    fun offlineQueueFor(aid: Long, cid: Long): OfflinePlaybackQueue? {
+        val start = offlineVideoCacheService.getCompletedEntry(aid, cid) ?: return null
+        return OfflinePlaybackQueue(start, offlineVideoCacheService.getCompletedGroupEntries(start))
+    }
 
-    fun completedOfflineCacheGroupEntries(entry: OfflineVideoCacheEntry): List<OfflineVideoCacheEntry> =
-        offlineVideoCacheService.getCompletedGroupEntries(entry)
-
-    fun completedOfflineCacheEntries(aid: Long): List<OfflineVideoCacheEntry> =
-        offlineVideoCacheService.getCompletedEntries(aid)
-
-    fun prepareOfflinePlayback(aid: Long, cid: Long): Result<String> {
-        val entries = offlineVideoCacheService.getAllCompletedEntries()
-        val currentEntry = entries.firstOrNull { it.aid == aid && it.cid == cid }
-            ?: return Result.failure(IllegalStateException("离线缓存文件不存在或不完整"))
-
+    fun prepareOfflinePlayback(
+        aid: Long,
+        cid: Long,
+        queue: OfflinePlaybackQueue? = offlineQueueFor(aid, cid),
+        initialPositionMs: Long? = null
+    ): Result<String> {
+        val currentEntry = queue?.entry(aid, cid) ?: return offlinePlaybackFailure()
+        offlineQueue = queue
         videoInfoRepository.replacePlaybackContext(
-            videoList = offlineVideoCacheService.getCompletedGroupEntries(currentEntry).mapIndexed { index, entry ->
-                VideoListUgcEpisode(
-                    aid = entry.aid,
-                    cid = entry.cid,
-                    title = entry.title.ifBlank { entry.displayTitle },
-                    partTitle = entry.displayTitle,
-                    index = index,
-                    cover = offlineVideoCacheService.getCachedCoverUri(entry),
-                    duration = (entry.durationMs / 1000L)
-                        .coerceAtMost(Int.MAX_VALUE.toLong())
-                        .toInt(),
-                    viewCount = 0L,
-                    danmakuCount = entry.danmakuCount
-                )
-            },
+            videoList = queue.playlist(offlineVideoCacheService::getCachedCoverUri),
             relatedVideos = emptyList(),
             interactivePlaybackContext = null
         )
-        return playOfflineEntry(currentEntry, continuePlayNext = false)
+        return playOfflineEntry(currentEntry, continuePlayNext = false, initialPositionMs = initialPositionMs)
+    }
+
+    private fun offlinePlaybackFailure(): Result<String> {
+        errorMessage = "离线缓存文件不存在或不完整"
+        loadState = RequestState.Failed
+        return Result.failure(IllegalStateException(errorMessage))
     }
 
     fun playOfflinePlaylistItem(aid: Long, cid: Long): Result<String> {
-        val entry = offlineVideoCacheService.getCompletedEntry(aid, cid)
-            ?: return Result.failure(IllegalStateException("该视频的离线缓存不可用"))
+        val entry = offlineQueue?.entry(aid, cid) ?: return offlinePlaybackFailure()
         return playOfflineEntry(entry, continuePlayNext = true)
     }
 
@@ -1804,11 +1808,7 @@ class VideoPlayerV3ViewModel(
         )
     }
 
-    private fun playOfflineEntry(
-        entry: OfflineVideoCacheEntry,
-        continuePlayNext: Boolean,
-        initialPositionMs: Long? = null
-    ): Result<String> {
+    private fun applyOfflineMetadata(entry: OfflineVideoCacheEntry) {
         title = entry.title.ifBlank { entry.displayTitle }
         partTitle = entry.displayTitle
         cover = offlineVideoCacheService.getCachedCoverUri(entry).orEmpty()
@@ -1828,7 +1828,13 @@ class VideoPlayerV3ViewModel(
         isVerticalVideo = entry.height > entry.width && entry.width > 0
         currentPlaybackMediaMode = PlaybackMediaMode.Normal
         showRelatedVideos = false
+    }
 
+    private fun playOfflineEntry(
+        entry: OfflineVideoCacheEntry,
+        continuePlayNext: Boolean,
+        initialPositionMs: Long? = null
+    ): Result<String> {
         loadPlayUrl(
             avid = entry.aid,
             cid = entry.cid,
@@ -1980,17 +1986,22 @@ class VideoPlayerV3ViewModel(
         }
         logger.fInfo { "Set request state: ready" }
         logger.fInfo { "fromSeason: $fromSeason" }
-        if (preferOfflineCache) {
-            offlineVideoCacheService.getCompletedPlaybackSource(avid, cid)?.let { offlineSource ->
-                logger.fInfo { "Use offline playback source: [av=$avid, cid=$cid]" }
-                return loadOfflinePlaybackSource(
-                    source = offlineSource,
-                    initialSeekPositionMs = initialSeekPositionMs,
-                    targetMediaMode = targetMediaMode,
-                    playbackSessionToken = playbackSessionToken
-                )
+        resolveOfflineSource(
+            queue = offlineQueue,
+            preferCache = preferOfflineCache,
+            read = { offlineVideoCacheService.getCompletedPlaybackSource(avid, cid) },
+            play = { source ->
+                loadOfflinePlaybackSource(source, initialSeekPositionMs, targetMediaMode, playbackSessionToken)
+            },
+            unavailable = {
+                withContext(Dispatchers.Main) {
+                    if (isVodPlaybackSessionActive(playbackSessionToken)) {
+                        videoPlayer?.stop()
+                        offlinePlaybackFailure()
+                    }
+                }
             }
-        }
+        )?.let { return it }
         withContext(Dispatchers.Main) {
             if (isVodPlaybackSessionActive(playbackSessionToken)) {
                 currentPlaybackOffline = false
@@ -4960,7 +4971,7 @@ class VideoPlayerV3ViewModel(
     private suspend fun reloadVodPlayUrl(
         playbackSessionToken: Long = vodPlaybackSessionToken,
     ) {
-        if (isLive || currentAid <= 0L || currentCid <= 0L || !isVodPlaybackSessionActive(playbackSessionToken)) {
+        if (isLive || currentPlaybackOffline || offlineQueue != null || currentAid <= 0L || currentCid <= 0L || !isVodPlaybackSessionActive(playbackSessionToken)) {
             return
         }
 
@@ -5145,7 +5156,7 @@ class VideoPlayerV3ViewModel(
         if (!hasMediaPlaylistNeighbor(offset)) return
         val item = availableVideoList.mediaPlaylistNeighbor(currentAid, currentCid, offset) ?: return
         val cid = item.cid ?: return
-        if (currentPlaybackOffline) {
+        if (offlineQueue != null) {
             playOfflinePlaylistItem(item.aid, cid)
             return
         }

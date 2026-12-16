@@ -706,7 +706,7 @@ class VideoPlayerActivity : ComponentActivity() {
             epid = playerViewModel.epid.takeIf { it > 0 },
             seasonId = playerViewModel.seasonId.takeIf { it > 0 },
             fromSeason = playerViewModel.fromSeason,
-            playOfflineCache = playerViewModel.currentPlaybackOffline || launch.playOfflineCache,
+            playOfflineCache = playerViewModel.offlineQueue != null || launch.playOfflineCache,
             resumeHistory = false,
             positionMs = if (playerViewModel.loadState == RequestState.Success) {
                 playerViewModel.vodPositionForNavigation()
@@ -865,6 +865,12 @@ class VideoPlayerActivity : ComponentActivity() {
         // Coordinate player and Compose state on Main. Only blocking network/file work is
         // dispatched to IO below, so state creation and mutation cannot race initial composition.
         vodLaunchJob = lifecycleScope.launch {
+            if (launchArgs.playOfflineCache) {
+                val queue = withContext(Dispatchers.IO) { playerViewModel.offlineQueueFor(aid, cid) }
+                playerViewModel.prepareOfflinePlayback(aid, cid, queue, launchArgs.initialSeekPositionMs)
+                    .onFailure { it.message?.toast(this@VideoPlayerActivity) }
+                return@launch
+            }
             if (aid == 0L && cid == 0L) {
                 runCatching {
                     val acid = withContext(Dispatchers.IO) {
@@ -884,48 +890,15 @@ class VideoPlayerActivity : ComponentActivity() {
                 commentType = 1
             )
 
-            val offlineEntry = if (launchArgs.playOfflineCache && aid > 0L && cid > 0L) {
-                withContext(Dispatchers.IO) {
-                    playerViewModel.completedOfflineCacheEntry(aid, cid)
-                }
-            } else {
-                null
-            }
-
-            suspend fun applyOfflineDetailFallback() {
-                val entry = offlineEntry ?: return
-                val entries = withContext(Dispatchers.IO) {
-                    playerViewModel.completedOfflineCacheGroupEntries(entry)
-                }
-                videoDetailViewModel.applyOfflineCacheFallback(
-                    entry = entry,
-                    entries = entries
-                )
-            }
-
-            applyOfflineDetailFallback()
             videoDetailViewModel.setInToView(launchArgs.fromToView)
-
-            val useOfflineOnly = offlineEntry != null
-            if (useOfflineOnly) {
-                logger.fInfo { "Use offline detail without online detail request: [avid=$aid, cid=$cid]" }
-            } else {
-                runCatching {
-                    videoDetailViewModel.loadDetail(aid, fromSeason)
-                }.onFailure {
-                    if (it is CancellationException) throw it
-                    it.message?.toast(this@VideoPlayerActivity)
-                }
+            runCatching {
+                videoDetailViewModel.loadDetail(aid, fromSeason)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                it.message?.toast(this@VideoPlayerActivity)
             }
             runCatching {
-                val target = if (useOfflineOnly) {
-                    resolveUgcPlaybackTarget(
-                        aid = aid,
-                        cid = cid,
-                        resumeHistory = launchArgs.resumeHistory,
-                        settings = settings
-                    )
-                } else if (fromSeason) {
+                val target = if (fromSeason) {
                     resolveSeasonPlaybackTarget(
                         aid = aid,
                         cid = cid,
@@ -947,7 +920,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     commentId = target.aid,
                     commentType = 1
                 )
-                if (!useOfflineOnly && target.aid > 0L && target.aid != aid) {
+                if (target.aid > 0L && target.aid != aid) {
                     runCatching {
                         videoDetailViewModel.loadDetail(target.aid, fromSeason)
                     }.onFailure {
@@ -956,12 +929,12 @@ class VideoPlayerActivity : ComponentActivity() {
                     }
                 }
 
-                playerViewModel.fromSeason = fromSeason && !useOfflineOnly
+                playerViewModel.fromSeason = fromSeason
                 playerViewModel.lastPlayed = target.playedMs
                 playerViewModel.subType = target.subType
                 playerViewModel.epid = target.epid ?: 0
                 playerViewModel.seasonId = target.seasonId ?: 0
-                if (fromSeason && !useOfflineOnly) {
+                if (fromSeason) {
                     seasonViewModel.epId = target.epid
                     seasonViewModel.seasonId = target.seasonId
                 }
@@ -970,9 +943,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     cid = target.cid,
                     epid = target.epid,
                     seasonId = target.seasonId,
-                    initialSeekPositionMs = launchArgs.initialSeekPositionMs,
-                    forceStartPlayback = launchArgs.playOfflineCache,
-                    preferOfflineCache = launchArgs.playOfflineCache
+                    initialSeekPositionMs = launchArgs.initialSeekPositionMs
                 )
             }.onFailure {
                 if (it is CancellationException) throw it

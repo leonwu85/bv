@@ -338,6 +338,15 @@ fun VideoPlayerScreen(
     val useDarkSystemBarIcons = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     val useLightSystemBarIcons = playerViewModel.isLive || !useDarkSystemBarIcons
 
+    val offlineQueue = playerViewModel.offlineQueue
+    LaunchedEffect(offlineQueue, playerViewModel.currentAid, playerViewModel.currentCid) {
+        if (offlineQueue != null) {
+            val entry = offlineQueue.entry(playerViewModel.currentAid, playerViewModel.currentCid)
+                ?: return@LaunchedEffect
+            videoDetailViewModel.applyOfflineCacheFallback(entry, offlineQueue.entries)
+        }
+    }
+
     val initialAutoShowSubtitleWhenMuted = remember { MobilePrefs.autoShowSubtitleWhenMuted }
     val autoShowSubtitleWhenMuted by MobilePrefs.autoShowSubtitleWhenMutedFlow.collectAsState(
         initial = initialAutoShowSubtitleWhenMuted
