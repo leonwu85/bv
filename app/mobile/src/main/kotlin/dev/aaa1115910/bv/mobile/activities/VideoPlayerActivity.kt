@@ -101,6 +101,7 @@ data class VideoLaunchArgs(
     val pubTime: String,
     val liveWatchedNum: Int,
     val initialSeekPositionMs: Long? = null,
+    val offlineAudioOnly: Boolean = false,
 ) {
     companion object {
         fun fromIntent(intent: Intent): VideoLaunchArgs {
@@ -111,6 +112,7 @@ data class VideoLaunchArgs(
                 fromSeason = intent.getBooleanExtra("fromSeason", false),
                 fromToView = intent.getBooleanExtra("fromToView", false),
                 playOfflineCache = intent.getBooleanExtra("playOfflineCache", false),
+                offlineAudioOnly = intent.getBooleanExtra("offlineAudioOnly", false),
                 resumeHistory = intent.getBooleanExtra("resumeHistory", true),
                 cover = intent.getStringExtra("cover") ?: "",
                 partTitle = intent.getStringExtra("partTitle") ?: "",
@@ -187,6 +189,7 @@ class VideoPlayerActivity : ComponentActivity() {
             initialSeekPositionMs: Long? = null,
             commentAnchor: CommentAnchor? = null,
             fromRecommendation: Boolean = false,
+            offlineAudioOnly: Boolean = false,
         ) {
             context.startActivity(
                 Intent(context, VideoPlayerActivity::class.java).apply {
@@ -197,6 +200,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     putExtra("fromSeason", fromSeason)
                     putExtra("fromToView", fromToView)
                     putExtra("playOfflineCache", playOfflineCache)
+                    putExtra("offlineAudioOnly", offlineAudioOnly)
                     putExtra("resumeHistory", resumeHistory)
                     initialSeekPositionMs?.let { putExtra("initialSeekPositionMs", it) }
                     putCommentAnchor(commentAnchor)
@@ -691,7 +695,7 @@ class VideoPlayerActivity : ComponentActivity() {
             aid = aid, cid = cid, epid = epid, seasonId = seasonId,
             fromSeason = fromSeason, fromToView = fromToView,
             playOfflineCache = playOfflineCache, resumeHistory = resumeHistory,
-            positionMs = initialSeekPositionMs
+            positionMs = initialSeekPositionMs, offlineAudioOnly = offlineAudioOnly
         ).takeIf { it.isValid }
     }
 
@@ -707,6 +711,7 @@ class VideoPlayerActivity : ComponentActivity() {
             seasonId = playerViewModel.seasonId.takeIf { it > 0 },
             fromSeason = playerViewModel.fromSeason,
             playOfflineCache = playerViewModel.offlineQueue != null || launch.playOfflineCache,
+            offlineAudioOnly = playerViewModel.listeningOffline,
             resumeHistory = false,
             positionMs = if (playerViewModel.loadState == RequestState.Success) {
                 playerViewModel.vodPositionForNavigation()
@@ -725,6 +730,7 @@ class VideoPlayerActivity : ComponentActivity() {
             putExtra("fromSeason", fromSeason)
             putExtra("fromToView", fromToView)
             putExtra("playOfflineCache", playOfflineCache)
+            putExtra("offlineAudioOnly", offlineAudioOnly)
             putExtra("resumeHistory", resumeHistory)
             positionMs?.let { putExtra("initialSeekPositionMs", it) }
         }
@@ -867,7 +873,7 @@ class VideoPlayerActivity : ComponentActivity() {
         vodLaunchJob = lifecycleScope.launch {
             if (launchArgs.playOfflineCache) {
                 val queue = withContext(Dispatchers.IO) { playerViewModel.offlineQueueFor(aid, cid) }
-                playerViewModel.prepareOfflinePlayback(aid, cid, queue, launchArgs.initialSeekPositionMs)
+                playerViewModel.prepareOfflinePlayback(aid, cid, queue, launchArgs.initialSeekPositionMs, launchArgs.offlineAudioOnly)
                     .onFailure { it.message?.toast(this@VideoPlayerActivity) }
                 return@launch
             }
@@ -1126,7 +1132,7 @@ class VideoPlayerActivity : ComponentActivity() {
         if (playerViewModel.isLive) {
             playerViewModel.stopLiveDanmaku()
         } else {
-            playerViewModel.videoPlayer?.pause()
+            if (!playerViewModel.listeningOffline) playerViewModel.videoPlayer?.pause()
             playerViewModel.danmakuPlayer?.pause()
         }
     }

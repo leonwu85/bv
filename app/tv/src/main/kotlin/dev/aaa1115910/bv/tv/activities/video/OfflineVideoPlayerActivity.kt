@@ -73,7 +73,7 @@ class OfflineVideoPlayerActivity : TvComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        playerViewModel.videoPlayer?.pause()
+        if (!playerViewModel.listeningOffline) playerViewModel.videoPlayer?.pause()
         playerViewModel.danmakuPlayer?.pause()
     }
 

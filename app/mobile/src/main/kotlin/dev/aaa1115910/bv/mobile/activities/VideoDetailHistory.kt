@@ -14,6 +14,7 @@ internal data class VideoDetailHistoryEntry(
     val playOfflineCache: Boolean = false,
     val resumeHistory: Boolean = true,
     val positionMs: Long? = null,
+    val offlineAudioOnly: Boolean = false,
 ) {
     val isValid: Boolean get() = aid > 0L || (epid ?: 0) > 0 || (seasonId ?: 0) > 0
 

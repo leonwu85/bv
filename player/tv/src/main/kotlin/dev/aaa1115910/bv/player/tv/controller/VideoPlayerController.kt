@@ -786,7 +786,12 @@ fun VideoPlayerController(
             canShowPause = !showInfo && !showSeekController
         )
         if (offlinePlaybackMode) {
+            val audioOnly = videoPlayerConfigData.currentPlaybackMediaMode == PlaybackMediaMode.AudioOnly
             OfflineControllerBottomBar(
+                audioOnly = audioOnly,
+                onToggleAudio = {
+                    onPlaybackMediaModeChange(if (audioOnly) PlaybackMediaMode.Normal else PlaybackMediaMode.AudioOnly)
+                },
                 show = showInfo,
                 title = videoPlayerVideoInfoData.title,
                 partTitle = videoPlayerVideoInfoData.partTitle,

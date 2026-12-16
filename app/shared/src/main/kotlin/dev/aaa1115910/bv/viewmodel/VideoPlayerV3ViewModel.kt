@@ -1375,6 +1375,7 @@ class VideoPlayerV3ViewModel(
         currentVideoHeight = 0
         currentPlaybackOffline = false
         offlineQueue = null
+        currentPlaybackMediaMode = PlaybackMediaMode.Normal
         lastPlayed = 0
         needPay = false
         showBuffering = false
@@ -1775,10 +1776,12 @@ class VideoPlayerV3ViewModel(
         aid: Long,
         cid: Long,
         queue: OfflinePlaybackQueue? = offlineQueueFor(aid, cid),
-        initialPositionMs: Long? = null
+        initialPositionMs: Long? = null,
+        audioOnly: Boolean = false
     ): Result<String> {
         val currentEntry = queue?.entry(aid, cid) ?: return offlinePlaybackFailure()
         offlineQueue = queue
+        currentPlaybackMediaMode = if (audioOnly) PlaybackMediaMode.AudioOnly else PlaybackMediaMode.Normal
         videoInfoRepository.replacePlaybackContext(
             videoList = queue.playlist(offlineVideoCacheService::getCachedCoverUri),
             relatedVideos = emptyList(),
@@ -1797,6 +1800,22 @@ class VideoPlayerV3ViewModel(
         val entry = offlineQueue?.entry(aid, cid) ?: return offlinePlaybackFailure()
         return playOfflineEntry(entry, continuePlayNext = true)
     }
+
+    val listeningOffline: Boolean
+        get() = offlineQueue != null && currentPlaybackMediaMode == PlaybackMediaMode.AudioOnly
+
+    // Entering from a cached preview also limits media-session navigation to completed items.
+    suspend fun switchOfflineMode(audioOnly: Boolean, positionMs: Long? = null): Result<String> =
+        withContext(Dispatchers.Main.immediate) {
+            val token = vodPlaybackSessionToken
+            val aid = currentAid
+            val cid = currentCid
+            val queue = offlineQueue ?: withContext(Dispatchers.IO) { offlineQueueFor(aid, cid) }
+            if (isLive || !isVodPlaybackSessionActive(token) || aid != currentAid || cid != currentCid) {
+                return@withContext Result.failure(IllegalStateException("播放内容已切换，请重试"))
+            }
+            prepareOfflinePlayback(aid, cid, queue, positionMs ?: vodPositionForNavigation(), audioOnly)
+        }
 
     fun reloadCurrentOfflinePlayback(positionMs: Long): Result<String> {
         val entry = offlineVideoCacheService.getCompletedEntry(currentAid, currentCid)
@@ -1826,7 +1845,6 @@ class VideoPlayerV3ViewModel(
         seasonId = 0
         lastPlayed = 0
         isVerticalVideo = entry.height > entry.width && entry.width > 0
-        currentPlaybackMediaMode = PlaybackMediaMode.Normal
         showRelatedVideos = false
     }
 

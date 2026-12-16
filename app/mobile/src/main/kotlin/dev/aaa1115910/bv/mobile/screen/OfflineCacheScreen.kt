@@ -1,5 +1,8 @@
 package dev.aaa1115910.bv.mobile.screen
 
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.MoreVert
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -186,7 +189,7 @@ fun OfflineCacheScreen(
                     ) { entry ->
                         OfflineCacheEntryItem(
                             entry = entry,
-                            onPlay = {
+                            onPlay = { audioOnly ->
                                 VideoPlayerActivity.actionStart(
                                     context = context,
                                     aid = entry.aid,
@@ -195,7 +198,8 @@ fun OfflineCacheScreen(
                                     title = entry.title,
                                     partTitle = entry.partTitle,
                                     upName = entry.upName,
-                                    playOfflineCache = true
+                                    playOfflineCache = true,
+                                    offlineAudioOnly = audioOnly
                                 )
                             },
                             onUpdateSkips = {
@@ -351,12 +355,12 @@ private fun OfflineCacheTaskItem(
 @Composable
 private fun OfflineCacheEntryItem(
     entry: OfflineVideoCacheEntry,
-    onPlay: () -> Unit,
+    onPlay: (Boolean) -> Unit,
     onUpdateSkips: () -> Unit,
     onDelete: () -> Unit
 ) {
     Card(
-        modifier = Modifier.clickable(onClick = onPlay),
+        modifier = Modifier.clickable { onPlay(false) },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(8.dp)
     ) {
@@ -398,14 +402,28 @@ private fun OfflineCacheEntryItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = onPlay) {
+            IconButton(onClick = { onPlay(false) }) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = "播放")
             }
-            IconButton(onClick = onUpdateSkips) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "更新跳过片段")
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = "删除")
+            Box {
+                var expanded by remember(entry.aid, entry.cid) { mutableStateOf(false) }
+                IconButton(onClick = { expanded = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "缓存操作")
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(text = { Text("听音频") }, onClick = {
+                        expanded = false
+                        onPlay(true)
+                    })
+                    DropdownMenuItem(text = { Text("更新跳过片段") }, onClick = {
+                        expanded = false
+                        onUpdateSkips()
+                    })
+                    DropdownMenuItem(text = { Text("删除") }, onClick = {
+                        expanded = false
+                        onDelete()
+                    })
+                }
             }
         }
     }

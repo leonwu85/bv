@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.offline
 
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.util.AtomicFile
 import dev.aaa1115910.biliapi.entity.sponsorblock.SponsorSegment
 import dev.aaa1115910.biliapi.entity.TrackLoudness
@@ -157,7 +159,7 @@ data class OfflineVideoCacheEntry(
     val width: Int,
     val height: Int,
     val videoFileName: String,
-    val audioFileName: String,
+    val audioFileName: String = "",
     val danmakuFileName: String = "danmaku.json",
     val totalBytes: Long,
     val createdAt: Long,
@@ -1444,8 +1446,26 @@ class OfflineVideoCacheService(
     private fun mediaFilesReady(entry: OfflineVideoCacheEntry): Boolean {
         val dir = entryDir(entry.aid, entry.cid)
         val video = File(dir, entry.videoFileName)
-        val audio = File(dir, entry.audioFileName)
-        return isValidMediaFile(video) && isValidMediaFile(audio)
+        return offlineTracksReady(isValidMediaFile(video), localAudioFile(dir, entry) != null) {
+            hasEmbeddedAudio(video)
+        }
+    }
+
+    private fun hasEmbeddedAudio(video: File): Boolean = runCatching {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(video.absolutePath)
+            (0 until extractor.trackCount).any { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }
+        } finally {
+            extractor.release()
+        }
+    }.getOrDefault(false)
+
+    private fun localAudioFile(dir: File, entry: OfflineVideoCacheEntry): File? {
+        return entry.audioFileName.takeIf { it.isNotBlank() && it != entry.videoFileName }
+            ?.let { File(dir, it) }?.takeIf(::isValidMediaFile)
     }
 
     private fun danmakuFileReady(entry: OfflineVideoCacheEntry): Boolean {
@@ -1476,7 +1496,7 @@ class OfflineVideoCacheService(
     private fun OfflineVideoCacheEntry.toPlayData(): PlayData {
         val dir = entryDir(aid, cid)
         val videoUri = Uri.fromFile(File(dir, videoFileName)).toString()
-        val audioUri = Uri.fromFile(File(dir, audioFileName)).toString()
+        val audioFile = localAudioFile(dir, this)
         val video = DashVideo(
             quality = quality,
             baseUrl = videoUri,
@@ -1486,19 +1506,22 @@ class OfflineVideoCacheService(
             height = height,
             frameRate = "",
             backUrl = emptyList(),
-            codecs = videoCodec
+            codecs = videoCodec,
+            isMuxed = audioFile == null
         )
-        val audio = DashAudio(
-            baseUrl = audioUri,
-            bandwidth = 0,
-            codecId = audioCodecId,
-            backUrl = emptyList()
-        )
+        val audio = audioFile?.let {
+            DashAudio(
+                baseUrl = Uri.fromFile(it).toString(),
+                bandwidth = 0,
+                codecId = audioCodecId,
+                backUrl = emptyList()
+            )
+        }
         return PlayData(
             loudness = loudness,
             clipInfoList = skipMetadata.clipInfoList,
             dashVideos = listOf(video),
-            dashAudios = listOf(audio),
+            dashAudios = listOfNotNull(audio),
             codec = mapOf(quality to listOf(videoCodec)),
             needPay = false,
             timeLength = durationMs
@@ -1783,3 +1806,6 @@ private val OFFLINE_MIRROR_CDN_REGEX = Regex(
 private val OFFLINE_MCDN_TF_REGEX = Regex(
     """^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?::\d{1,5})?/v\d/resource)"""
 )
+
+internal inline fun offlineTracksReady(video: Boolean, audio: Boolean, hasEmbeddedAudio: () -> Boolean) =
+    video && (audio || hasEmbeddedAudio())

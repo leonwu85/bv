@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.player.tv.controller
 
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -128,6 +129,8 @@ fun BoxScope.OfflineControllerBottomBar(
     playerState: VideoPlayerStateData,
     playSpeed: Float,
     showDanmaku: Boolean,
+    audioOnly: Boolean,
+    onToggleAudio: () -> Unit,
     isLoop: Boolean,
     bottomProgressBarColor: Color,
     bottomControlPanelConfig: PlayerBottomControlPanelConfig,
@@ -177,6 +180,12 @@ fun BoxScope.OfflineControllerBottomBar(
             scale = 0.7f,
             onClick = { onLoadNextVideo(true) }
         ).takeIf { currentIndex in 0 until playableItems.lastIndex },
+        OfflineFunctionButton(
+            id = PlayerBottomControlPanelButtonIds.AudioMode,
+            icon = Icons.Rounded.Headphones,
+            selected = audioOnly,
+            onClick = onToggleAudio
+        ),
         OfflineFunctionButton(
             id = PlayerBottomControlPanelButtonIds.Danmaku,
             painterId = if (danmakuVisible) R.drawable.ic_danmaku_on else R.drawable.ic_danmaku_hide,

@@ -93,7 +93,7 @@ fun OfflineVideoPlayerScreen(
             currentVideoRotation = playerViewModel.currentVideoRotation,
             supportManualVideoRotation = false,
             currentVideoSpeed = playerViewModel.currentPlaySpeed,
-            currentPlaybackMediaMode = PlaybackMediaMode.Normal,
+            currentPlaybackMediaMode = playerViewModel.currentPlaybackMediaMode,
             currentAudio = playerViewModel.currentAudio,
             currentDanmakuEnabled = playerViewModel.currentDanmakuEnabled,
             currentDanmakuEnabledList = playerViewModel.currentDanmakuTypes,
@@ -157,7 +157,12 @@ fun OfflineVideoPlayerScreen(
                     playerViewModel.currentPlaySpeed = it
                 },
                 onAudioChange = { _, afterChange -> scope.launch { afterChange() } },
-                onPlaybackMediaModeChange = { _, _, afterChange -> scope.launch { afterChange() } },
+                onPlaybackMediaModeChange = { mode, position, _ ->
+                    scope.launch {
+                        playerViewModel.switchOfflineMode(mode == PlaybackMediaMode.AudioOnly, position)
+                            .onFailure { (it.localizedMessage ?: "切换失败").toast(context) }
+                    }
+                },
                 onDanmakuSwitchChange = { enabledTypes ->
                     playerViewModel.currentDanmakuTypes.clear()
                     playerViewModel.currentDanmakuTypes.addAll(enabledTypes)

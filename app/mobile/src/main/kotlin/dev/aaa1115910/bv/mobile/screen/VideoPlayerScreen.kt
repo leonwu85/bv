@@ -1339,6 +1339,10 @@ fun VideoPlayerScreen(
                                                     onResumeCache = { launchVideoAction { playerViewModel.resumeOfflineCache() } },
                                                     onClearCacheTask = { launchVideoAction { playerViewModel.clearOfflineCacheTask() } },
                                                     onPlayCache = { launchVideoAction { playerViewModel.playOfflineCache() } },
+                                                    listeningOffline = playerViewModel.listeningOffline,
+                                                    onSwitchOfflineMode = { audioOnly ->
+                                                        launchVideoAction { playerViewModel.switchOfflineMode(audioOnly) }
+                                                    },
                                                     onToggleUpFollow = {
                                                         launchVideoAction { videoDetailViewModel.toggleUpFollow() }
                                                     },
@@ -1546,6 +1550,10 @@ fun VideoPlayerScreen(
                                 onResumeCache = { launchVideoAction { playerViewModel.resumeOfflineCache() } },
                                 onClearCacheTask = { launchVideoAction { playerViewModel.clearOfflineCacheTask() } },
                                 onPlayCache = { launchVideoAction { playerViewModel.playOfflineCache() } },
+                                listeningOffline = playerViewModel.listeningOffline,
+                                onSwitchOfflineMode = { audioOnly ->
+                                    launchVideoAction { playerViewModel.switchOfflineMode(audioOnly) }
+                                },
                                 onToggleUpFollow = {
                                     launchVideoAction { videoDetailViewModel.toggleUpFollow() }
                                 },
@@ -2007,6 +2015,8 @@ fun VideoPlayerInfo(
     onResumeCache: () -> Unit = {},
     onClearCacheTask: () -> Unit = {},
     onPlayCache: () -> Unit = {},
+    listeningOffline: Boolean = false,
+    onSwitchOfflineMode: (Boolean) -> Unit = {},
     onToggleUpFollow: () -> Unit = {},
     onUpClick: (Long, String) -> Unit = { _, _ -> },
     backgroundColor: Color = MaterialTheme.colorScheme.surface
@@ -2158,7 +2168,9 @@ fun VideoPlayerInfo(
                 onPauseCache = onPauseCache,
                 onResumeCache = onResumeCache,
                 onClearCacheTask = onClearCacheTask,
-                onPlayCache = onPlayCache
+                onPlayCache = onPlayCache,
+                listeningOffline = listeningOffline,
+                onSwitchOfflineMode = onSwitchOfflineMode
             )
             LongPressCopyText(
                 text = description,
@@ -2260,7 +2272,9 @@ private fun VideoActionGrid(
     onPauseCache: () -> Unit,
     onResumeCache: () -> Unit,
     onClearCacheTask: () -> Unit,
-    onPlayCache: () -> Unit
+    onPlayCache: () -> Unit,
+    listeningOffline: Boolean,
+    onSwitchOfflineMode: (Boolean) -> Unit
 ) {
     var showFavoriteDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -2420,6 +2434,15 @@ private fun VideoActionGrid(
                         }
                     }
                 )
+                if (offlinePlayback || offlineCacheState.status == OfflineVideoCacheStatus.Completed) {
+                    DropdownMenuItem(
+                        text = { Text(if (listeningOffline) "切回画面" else "离线听音频") },
+                        onClick = {
+                            showMoreMenu = false
+                            onSwitchOfflineMode(!listeningOffline)
+                        }
+                    )
+                }
                 if (hasClearableCacheTask) {
                     DropdownMenuItem(
                         text = { Text(text = "清除缓存任务") },
