@@ -3561,11 +3561,13 @@ object BiliHttpApi {
         pageNumber: Int = 1,
         sessData: String? = null,
         dedeUserID: Long? = null,
-        buvid3: String? = null
+        buvid3: String? = null,
+        hot: Boolean = false
     ): BiliResponse<CommentReplyData> = client.get("/x/v2/reply/reply") {
         parameter("oid", oid)
         parameter("type", type)
         parameter("root", root)
+        parameter("sort", if (hot) 1 else 0)
         parameter("ps", pageSize)
         parameter("pn", pageNumber)
         val cookieParts = mutableListOf<String>()

@@ -181,77 +181,51 @@ class CommentViewModel(
         loadMoreComment(description)
     }
 
-    suspend fun loadMoreReplies() {
-        val requestVersion = commentTargetVersion
-        val requestRootId = rpid
-        if (commentId <= 0L || commentType <= 0L || rpid <= 0L) {
-            logger.warn { "Skip loading replies for invalid target: commentId=$commentId, commentType=$commentType, rpid=$rpid" }
-            withContext(Dispatchers.Main) {
-                if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
+    private var replyVersion = 0L
+
+    suspend fun loadMoreReplies() = withContext(Dispatchers.Main.immediate) {
+        if (updatingReplies || !hasMoreReplies || commentId <= 0 || commentType <= 0 || rpid <= 0) {
+            if (!updatingReplies) refreshingReplies = false
+            return@withContext
+        }
+        val request = ++replyVersion
+        val version = commentTargetVersion
+        val root = rpid
+        val id = commentId
+        val type = commentType
+        val page = nextCommentReplyPage
+        val order = replySort
+        updatingReplies = true
+        try {
+            val data = withContext(Dispatchers.IO) {
+                commentRepository.getCommentReplies(root, type, id, page, order, Prefs.apiType)
+            }
+            if (request != replyVersion || version != commentTargetVersion || root != rpid) return@withContext
+            nextCommentReplyPage = data.nextPage
+            hasMoreReplies = data.hasNext && data.nextPage != page
+            replyRootComment = data.rootComment.takeUnless { localUserBlocks.isBlocked(it.mid) }
+            replies.addAll(data.replies.withoutBlockedUsers(localUserBlocks.blocked.value))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.fException(e) { "Load more replies failed" }
+        } finally {
+            if (request == replyVersion && version == commentTargetVersion) {
                 updatingReplies = false
                 refreshingReplies = false
             }
-            return
-        }
-        if (updatingReplies) return
-        withContext(Dispatchers.Main) {
-            if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-            updatingReplies = true
-        }
-        if (!hasMoreReplies) {
-            withContext(Dispatchers.Main) {
-                if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-                updatingReplies = false
-            }
-            delay(300)
-            withContext(Dispatchers.Main) {
-                if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-                refreshingReplies = false
-            }
-            return
-        }
-        logger.fInfo { "Load more replies, commentId=$commentId, commentType=$commentType, page=$nextCommentReplyPage" }
-        runCatching {
-            val commentRepliesData = commentRepository.getCommentReplies(
-                rpid = rpid,
-                type = commentType,
-                commentId = commentId,
-                page = nextCommentReplyPage,
-                sort = replySort,
-                preferApiType = Prefs.apiType
-            )
-            withContext(Dispatchers.Main.immediate) {
-                if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-                nextCommentReplyPage = commentRepliesData.nextPage
-                hasMoreReplies = commentRepliesData.hasNext
-                if (replyRootComment == null) replyRootComment = commentRepliesData.rootComment
-                    ?.takeUnless { localUserBlocks.isBlocked(it.mid) }
-                replies.addAll(commentRepliesData.replies.withoutBlockedUsers(localUserBlocks.blocked.value))
-            }
-        }.onFailure {
-            if (it is CancellationException) throw it
-            logger.fException(it) { "Load more replies failed" }
-        }
-        withContext(Dispatchers.Main) {
-            if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-            updatingReplies = false
-        }
-        delay(300)
-        withContext(Dispatchers.Main) {
-            if (requestVersion != commentTargetVersion || requestRootId != rpid) return@withContext
-            refreshingReplies = false
         }
     }
 
-    suspend fun switchReplySort(newSort: CommentSort) {
-        logger.fInfo { "Switch reply sort to ${newSort.name}" }
+    suspend fun switchReplySort(newSort: CommentSort) = withContext(Dispatchers.Main.immediate) {
         replySort = newSort
         refreshReplies()
     }
 
-    suspend fun refreshReplies() {
+    suspend fun refreshReplies() = withContext(Dispatchers.Main.immediate) {
+        replyVersion++
+        updatingReplies = false
         refreshingReplies = true
-        logger.fInfo { "refresh replies" }
         nextCommentReplyPage = CommentReplyPage()
         hasMoreReplies = true
         replies.clear()

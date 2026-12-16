@@ -89,6 +89,7 @@ class CommentRepository(
                     type = type,
                     root = rpid,
                     pageSize = 20,
+                    hot = sort == CommentSort.Hot,
                     pageNumber = page.nextWebPage,
                     sessData = authRepository.sessionData,
                     dedeUserID = authRepository.mid,

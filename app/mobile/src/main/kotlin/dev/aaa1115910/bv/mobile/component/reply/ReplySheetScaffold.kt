@@ -1,5 +1,12 @@
 package dev.aaa1115910.bv.mobile.component.reply
 
+import androidx.compose.runtime.collectAsState
+import dev.aaa1115910.bv.repository.LocalUserBlockRepository
+import dev.aaa1115910.bv.repository.withoutBlockedUsers
+import androidx.compose.material3.LinearProgressIndicator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import dev.aaa1115910.bv.component.replyRows
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +78,13 @@ fun ReplySheetScaffold(
     var nextPage by remember { mutableStateOf(CommentReplyPage()) }
     var comment by remember { mutableStateOf<Comment?>(null) }
     val replies = remember { mutableStateListOf<Comment>() }
+    val blocked by getKoin().get<LocalUserBlockRepository>().blocked.collectAsState()
     val visibleComments = dev.aaa1115910.bv.util.rememberFilteredComments(replies, description)
+        .withoutBlockedUsers(blocked)
+    var tree by remember(aid, rpid) { mutableStateOf(false) }
+    val rows = remember(visibleComments, rpid, tree) { replyRows(visibleComments, rpid, tree) }
+    var version by remember { mutableStateOf(0L) }
+    var failed by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(CommentSort.Time) }
     var hasNext by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
@@ -79,30 +92,39 @@ fun ReplySheetScaffold(
     val loadMoreReply = {
         if (hasNext && !loading) {
             loading = true
-            logger.info { "load more reply: [aid=$aid, rpid=$rpid, next=$nextPage]" }
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    val commentRepliesData = videoDetailRepository.getCommentReplies(
-                        aid = aid,
-                        commentId = rpid,
-                        page = nextPage,
-                        sort = sort,
-                        preferApiType = MobilePrefs.apiType
-                    )
-                    hasNext = commentRepliesData.hasNext
-                    nextPage = commentRepliesData.nextPage
-                    if (comment == null) comment = commentRepliesData.rootComment
-                    replies.addAll(commentRepliesData.replies)
-                }.onFailure {
-                    it.printStackTrace()
-                    hasNext = false
+            failed = false
+            val request = ++version
+            val page = nextPage
+            val order = sort
+            scope.launch {
+                try {
+                    val data = withContext(Dispatchers.IO) {
+                        videoDetailRepository.getCommentReplies(
+                            aid = aid, commentId = rpid, page = page, sort = order,
+                            preferApiType = MobilePrefs.apiType
+                        )
+                    }
+                    if (request != version) return@launch
+                    hasNext = data.hasNext && data.nextPage != page
+                    nextPage = data.nextPage
+                    if (comment == null) comment = data.rootComment
+                    replies.addAll(data.replies)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (request == version) failed = true
+                    logger.warn(e) { "Load replies failed" }
+                } finally {
+                    if (request == version) loading = false
                 }
-                loading = false
             }
         }
     }
 
     val clearData = {
+        version++
+        loading = false
+        failed = false
         hasNext = true
         comment = null
         replies.clear()
@@ -116,7 +138,7 @@ fun ReplySheetScaffold(
     }
 
     if (sheetExpanded) {
-        listState.OnBottomReached(loading = loading) {
+        listState.OnBottomReached(loading = loading, enabled = !failed && hasNext && replies.isNotEmpty()) {
             loadMoreReply()
         }
     }
@@ -127,14 +149,11 @@ fun ReplySheetScaffold(
         loadMoreReply()
     }
 
-    LaunchedEffect(rpid) {
+    LaunchedEffect(aid, rpid, sheetExpanded) {
         clearData()
-    }
-
-    LaunchedEffect(sheetState.bottomSheetState.currentValue) {
-        when (sheetState.bottomSheetState.currentValue) {
-            SheetValue.Hidden, SheetValue.PartiallyExpanded -> clearData()
-            SheetValue.Expanded -> {}//loadMoreReply()
+        if (sheetExpanded && aid > 0 && rpid > 0) {
+            listState.scrollToItem(0)
+            loadMoreReply()
         }
     }
 
@@ -175,9 +194,12 @@ fun ReplySheetScaffold(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "相关回复共 $repliesCount 条",
+                            modifier = Modifier.weight(1f),
+                            text = "回复 $repliesCount",
                             style = MaterialTheme.typography.titleMedium
                         )
+                        TextButton(onClick = { switchCommentSort(sort) }) { Text("刷新") }
+                        TextButton(onClick = { tree = !tree }) { Text(if (tree) "平铺" else "树形") }
                         TextButton(onClick = {
                             switchCommentSort(
                                 when (sort) {
@@ -198,8 +220,10 @@ fun ReplySheetScaffold(
                     }
                 }
 
-                items(items = visibleComments) { reply ->
+                items(rows, key = { it.comment.rpid }) { row ->
+                    val reply = row.comment
                     CommentItem(
+                        modifier = Modifier.padding(start = (row.depth.coerceAtMost(5) * 12).dp),
                         comment = reply,
                         previewerState = previewerState,
                         onShowPreviewer = onShowPreviewer,
@@ -209,10 +233,11 @@ fun ReplySheetScaffold(
                     )
                 }
 
-                if (replies.size > visibleComments.size && hasNext && !loading) {
+                if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if ((failed || replies.size > visibleComments.size || rows.isEmpty()) && hasNext && !loading) {
                     item {
                         TextButton(onClick = { loadMoreReply() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("部分回复已过滤 · 继续加载")
+                            Text(if (failed) "加载失败，点击重试" else "继续加载")
                         }
                     }
                 }

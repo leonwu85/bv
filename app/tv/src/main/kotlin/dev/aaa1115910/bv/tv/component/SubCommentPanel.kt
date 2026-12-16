@@ -1,5 +1,10 @@
 package dev.aaa1115910.bv.tv.component
 
+import androidx.compose.runtime.collectAsState
+import dev.aaa1115910.bv.repository.LocalUserBlockRepository
+import dev.aaa1115910.bv.repository.withoutBlockedUsers
+import dev.aaa1115910.bv.component.replyRows
+import dev.aaa1115910.biliapi.entity.reply.CommentSort
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -112,10 +117,27 @@ fun SubCommentPanel(
     val context = LocalContext.current
 
     val rawComments = remember { mutableStateListOf<Comment>() }
+    val blocked by getKoin().get<LocalUserBlockRepository>().blocked.collectAsState()
     val filteredReplies = dev.aaa1115910.bv.util.rememberFilteredComments(rawComments, description)
-    val replies by rememberUpdatedState(if (targetReplyId != null) rawComments.toList() else filteredReplies)
+        .withoutBlockedUsers(blocked)
+    var tree by remember(rootId, oid) { mutableStateOf(false) }
+    var sort by remember(rootId, oid) { mutableStateOf(CommentSort.Hot) }
+    val rows = remember(filteredReplies, rootId, tree) { replyRows(filteredReplies, rootId, tree) }
+    val replies by rememberUpdatedState(remember(rows) { rows.map { it.comment } })
+    var focusedId by remember(rootId, oid) { mutableStateOf<Long?>(null) }
+    val focusedCommentIndex = replies.indexOfFirst { it.rpid == focusedId }
+    val restore = remember { FocusRequester() }
+    var restoreId by remember(rootId, oid) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(restoreId, tree, show) {
+        val id = restoreId ?: return@LaunchedEffect
+        val index = replies.indexOfFirst { it.rpid == id }
+        if (show && index >= 0) {
+            listState.scrollToItem(index)
+            restore.requestFocusWithRetry()
+        }
+        restoreId = null
+    }
     val translatingReplyIds = remember { mutableStateListOf<Long>() }
-    var focusedCommentIndex by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var currentPage by remember { mutableStateOf(CommentReplyPage()) }
     var hasNext by remember { mutableStateOf(true) }
@@ -178,6 +200,7 @@ fun SubCommentPanel(
         reset: Boolean,
         targetRootId: Long,
         targetOid: Long,
+        useInitial: Boolean = false,
     ) {
         if (!reset && loading) return
 
@@ -187,20 +210,21 @@ fun SubCommentPanel(
         if (reset) {
             rawComments.clear()
             translatingReplyIds.clear()
-            focusedCommentIndex = 0
+            focusedId = null
             currentPage = CommentReplyPage()
             hasNext = true
         }
 
         try {
             val page = if (reset) CommentReplyPage() else currentPage
-            val data = initialData.takeIf { reset } ?: commentRepository.getCommentReplies(
+            val data = initialData.takeIf { useInitial } ?: commentRepository.getCommentReplies(
                 rpid = targetRootId,
                 type = type,
                 commentId = targetOid,
                 page = page,
                 preferApiType = if (targetReplyId != null || initialData != null) ApiType.App else Prefs.apiType,
-                targetReplyId = targetReplyId.takeIf { reset }
+                sort = sort,
+                targetReplyId = targetReplyId.takeIf { useInitial }
             )
 
             currentCoroutineContext().ensureActive()
@@ -211,7 +235,7 @@ fun SubCommentPanel(
             }
             rawComments.appendDistinctBy(data.replies) { it.rpid }
             currentPage = data.nextPage
-            hasNext = data.hasNext
+            hasNext = data.hasNext && data.nextPage != page
             loadedReplyKey = targetRootId to targetOid
         } catch (e: CancellationException) {
             throw e
@@ -232,6 +256,7 @@ fun SubCommentPanel(
         if (show && loadedReplyKey != targetKey) {
             loadReplies(
                 reset = true,
+                useInitial = true,
                 targetRootId = rootId,
                 targetOid = oid,
             )
@@ -271,7 +296,7 @@ fun SubCommentPanel(
         }
     }
     LaunchedEffect(show, rootId, oid, isAtBottom, hasNext, replies.size) {
-        if (show && isAtBottom && hasNext && replies.isNotEmpty()) {
+        if (show && isAtBottom && hasNext && !loading && error == null && replies.isNotEmpty()) {
             loadReplies(
                 reset = false,
                 targetRootId = rootId,
@@ -332,6 +357,19 @@ fun SubCommentPanel(
 
                     if (targetReplyId != null && !loading && loadedReplyKey != null && replies.none { it.rpid == targetReplyId }) {
                         Text("目标回复已删除或暂不可见")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.tv.material3.Button(onClick = {
+                            restoreId = focusedId ?: replies.firstOrNull()?.rpid
+                            tree = !tree
+                        }) { Text(if (tree) "平铺" else "树形") }
+                        androidx.tv.material3.Button(onClick = {
+                            sort = if (sort == CommentSort.Hot) CommentSort.Time else CommentSort.Hot
+                            scope.launch { loadReplies(true, rootId, oid) }
+                        }) { Text(if (sort == CommentSort.Hot) "按时间" else "按热度") }
+                        androidx.tv.material3.Button(onClick = {
+                            scope.launch { loadReplies(true, rootId, oid) }
+                        }) { Text("刷新") }
                     }
                     // 分隔线
                     Divider(
@@ -438,18 +476,21 @@ fun SubCommentPanel(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             itemsIndexed(
-                                items = replies,
-                                key = { _, it -> it.rpid }
-                            ) { index, reply ->
+                                items = rows,
+                                key = { _, it -> it.comment.rpid }
+                            ) { _, row ->
+                                val reply = row.comment
                                 SubCommentItem(
                                     comment = reply,
                                     isTranslating = translatingReplyIds.contains(reply.rpid),
                                     modifier = Modifier
+                                        .padding(start = (row.depth.coerceAtMost(3) * 10).dp)
+                                        .then(if (reply.rpid == restoreId) Modifier.focusRequester(restore) else Modifier)
                                         .then(if (reply.rpid == targetReplyId) Modifier.focusRequester(targetFocusRequester) else Modifier)
                                         .fillMaxWidth()
                                         .onFocusChanged { focusState ->
                                             if (focusState.hasFocus) {
-                                                focusedCommentIndex = index
+                                                focusedId = reply.rpid
                                             }
                                         },
                                     onLongClick = {

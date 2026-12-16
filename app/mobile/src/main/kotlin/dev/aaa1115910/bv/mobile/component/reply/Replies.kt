@@ -1,5 +1,9 @@
 package dev.aaa1115910.bv.mobile.component.reply
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.aaa1115910.bv.util.OnBottomReached
+import dev.aaa1115910.bv.component.replyRows
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,8 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,6 +45,7 @@ fun Replies(
     replySort: CommentSort,
     repliesCount: Int,
     isLoading: Boolean,
+    hasMore: Boolean,
     isRefreshing: Boolean,
     onLoadMoreReplies: () -> Unit,
     onRefreshReplies: () -> Unit,
@@ -54,18 +57,11 @@ fun Replies(
     val visibleComments = dev.aaa1115910.bv.util.rememberFilteredComments(replies)
     val pullToRefreshState = rememberPullToRefreshState()
 
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()
-                ?: return@derivedStateOf true
-
-            lastVisibleItem.index >= listState.layoutInfo.totalItemsCount - 10
-        }
+    var tree by remember(rootComment?.rpid) { mutableStateOf(false) }
+    val rows = remember(visibleComments, rootComment?.rpid, tree) {
+        replyRows(visibleComments, rootComment?.rpid, tree)
     }
-
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) onLoadMoreReplies()
-    }
+    listState.OnBottomReached(loading = isLoading || isRefreshing, enabled = hasMore, loadMore = onLoadMoreReplies)
 
     PullToRefreshBox(
         modifier = modifier,
@@ -98,9 +94,11 @@ fun Replies(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "相关回复共 $repliesCount 条",
+                        modifier = Modifier.weight(1f),
+                        text = "回复 $repliesCount",
                         style = MaterialTheme.typography.titleMedium
                     )
+                    TextButton(onClick = { tree = !tree }) { Text(if (tree) "平铺" else "树形") }
                     TextButton(onClick = {
                         onSwitchReplySort(
                             when (replySort) {
@@ -121,8 +119,10 @@ fun Replies(
                 }
             }
 
-            itemsIndexed(items = visibleComments) { _, reply ->
+            itemsIndexed(rows, key = { _, row -> row.comment.rpid }) { _, row ->
+                val reply = row.comment
                 CommentItem(
+                    modifier = Modifier.padding(start = (row.depth.coerceAtMost(5) * 12).dp),
                     comment = reply,
                     previewerState = previewerState,
                     onShowPreviewer = onShowPreviewer,
@@ -131,7 +131,7 @@ fun Replies(
                 )
             }
 
-            if (replies.size > visibleComments.size && !(isLoading || isRefreshing)) {
+            if (hasMore && replies.size > rows.size && !(isLoading || isRefreshing)) {
                 item {
                     TextButton(onClick = onLoadMoreReplies, modifier = Modifier.fillMaxWidth()) {
                         Text("部分回复已过滤 · 继续加载")

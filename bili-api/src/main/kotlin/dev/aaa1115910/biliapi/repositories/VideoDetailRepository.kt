@@ -376,6 +376,7 @@ class VideoDetailRepository(
                     type = 1,
                     root = commentId,
                     pageSize = 20,
+                    hot = sort == CommentSort.Hot,
                     pageNumber = page.nextWebPage,
                 ).getResponseData()
                 return CommentRepliesData.fromCommentReplyData(webReplies)
