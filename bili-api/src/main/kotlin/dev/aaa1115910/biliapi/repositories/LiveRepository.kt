@@ -39,6 +39,8 @@ class LiveRepository(
         }
     }
 
+    val medals = FanMedalApi(client)
+
     /**
      * 获取直播分区列表
      */

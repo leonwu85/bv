@@ -1,5 +1,11 @@
 package dev.aaa1115910.bv.viewmodel
 
+import dev.aaa1115910.bv.repository.autoWearMedal
+import kotlinx.coroutines.flow.first
+import dev.aaa1115910.bv.repository.UserRepository
+import dev.aaa1115910.bv.repository.LiveAccountSettings
+import dev.aaa1115910.bv.repository.liveAccount
+import dev.aaa1115910.bv.repository.matches
 import dev.aaa1115910.bv.offline.resolveOfflineSource
 import dev.aaa1115910.bv.offline.OfflinePlaybackQueue
 import dev.aaa1115910.bv.player.autoplay.withPlayableUgcPages
@@ -376,6 +382,7 @@ class VideoPlayerV3ViewModel(
     private val offlineVideoCacheService: OfflineVideoCacheService,
     private val authRepository: AuthRepository,
     private val localUserBlocks: LocalUserBlockRepository,
+    private val userRepository: UserRepository,
 ) : ViewModel() {
     private val logger = KotlinLogging.logger { }
     private val settings get() = PlayerSettingsProvider.current
@@ -5236,6 +5243,35 @@ class VideoPlayerV3ViewModel(
      * @param roomId 直播间ID
      * @param qn 请求的画质编号，默认使用当前网络对应的直播清晰度
      */
+    private var liveLoadJob: Job? = null
+    private var autoWearJob: Job? = null
+    private var medalRoom: Pair<Long, Int>? = null
+
+    private fun autoWearForRoom(roomId: Int, anchor: Long) {
+        val account = userRepository.liveAccount() ?: return
+        if (anchor <= 0 || medalRoom == (account.uid to roomId)) return
+        medalRoom = account.uid to roomId
+        autoWearJob?.cancel()
+        autoWearJob = viewModelScope.launch {
+            val preferences = LiveAccountSettings(account.uid)
+            try {
+                autoWearMedal(
+                    anchor = anchor,
+                    allowed = {
+                        preferences.autoWear.first() && isLive && liveRoomId == roomId &&
+                            liveAnchorId == anchor && userRepository.matches(account)
+                    },
+                    lookup = { liveRepository.medals.lookup(account, anchor) },
+                    wear = { liveRepository.medals.wear(account, it) }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                logger.fWarn { "Auto wear unavailable for room $roomId" }
+            }
+        }
+    }
+
     fun loadLiveStreamWithQuality(roomId: Int, qn: Int = defaultLiveQnForCurrentNetwork()) {
         resetVodBufferRecovery()
         cancelVodPlayUrlAutoRefresh()
@@ -5249,7 +5285,12 @@ class VideoPlayerV3ViewModel(
         // 重置刷新失败计数
         consecutiveRefreshFailures = 0
 
-        viewModelScope.launch(Dispatchers.IO) {
+        liveLoadJob?.cancel()
+        if (medalRoom?.second != roomId) {
+            autoWearJob?.cancel()
+            medalRoom = null
+        }
+        liveLoadJob = viewModelScope.launch(Dispatchers.IO) {
             logger.fInfo { "Load live stream with quality: roomId=$roomId, qn=$qn" }
             withContext(Dispatchers.Main) { loadState = RequestState.Doing }
             loadLiveRoomInfo(roomId)
@@ -5307,6 +5348,7 @@ class VideoPlayerV3ViewModel(
                 // 调度URL刷新
                 scheduleLiveUrlRefresh()
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 logger.fError { "Failed to load live stream: ${e.message}" }
                 withContext(Dispatchers.Main) {
                     loadState = RequestState.Failed
@@ -5321,8 +5363,10 @@ class VideoPlayerV3ViewModel(
         runCatching {
             val data = liveRepository.getLiveRoomInfoH5(roomId)
             withContext(Dispatchers.Main) {
+                if (roomId != liveRoomId || !isLive) return@withContext
                 data.roomInfo?.let { room ->
                     liveAnchorId = room.uid
+                    autoWearForRoom(roomId, room.uid)
                     if (room.title.isNotBlank()) title = room.title
                     liveCover = room.cover
                     liveBackground = room.appBackground
@@ -5334,6 +5378,7 @@ class VideoPlayerV3ViewModel(
                 liveWatchedShow = data.watchedShow?.textLarge.orEmpty()
             }
         }.onFailure {
+            if (it is CancellationException) throw it
             logger.fWarn { "Load live room info failed: ${it.message}" }
         }
     }

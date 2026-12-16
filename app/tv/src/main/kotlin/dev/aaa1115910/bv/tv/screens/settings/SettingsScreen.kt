@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.tv.screens.settings
 
+import dev.aaa1115910.bv.component.FanMedalSettings
+import androidx.compose.material.icons.rounded.Stars
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -248,6 +250,7 @@ enum class SettingsMenuNavItem(
     Mpv(R.string.settings_item_mpv, Icons.Rounded.Settings),
     UI(R.string.settings_item_ui, Icons.Rounded.Palette),
     Live(R.string.settings_item_live, Icons.Rounded.LiveTv),
+    FanMedals(R.string.settings_item_fan_medals, Icons.Rounded.Stars),
     DanmakuFilter(R.string.settings_item_danmaku_filter, Icons.Rounded.FilterAlt),
     SponsorBlock(R.string.settings_item_sponsor_block, Icons.Rounded.Block),
     LocalUserBlock(R.string.settings_item_local_user_block, Icons.Rounded.Block),
@@ -306,6 +309,7 @@ fun SettingContent(
                     SettingsMenuNavItem.LocalUserBlock -> LocalUserBlockSetting()
                     SettingsMenuNavItem.Api -> ApiSetting()
                     SettingsMenuNavItem.Live -> LiveStreamingSetting()
+                    SettingsMenuNavItem.FanMedals -> FanMedalSettings(tv = true)
                     SettingsMenuNavItem.DanmakuFilter -> DanmakuFilterSetting()
                 }
             }

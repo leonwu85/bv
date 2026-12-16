@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.mobile.screen.settings
 
+import dev.aaa1115910.bv.component.FanMedalSettings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -69,6 +70,7 @@ fun SettingsDetails(
             MobileSettings.Play -> PlayContent(modifier = contentModifier)
             MobileSettings.Mpv -> MpvContent(modifier = contentModifier)
             MobileSettings.SponsorBlock -> SponsorBlockContent(modifier = contentModifier)
+            MobileSettings.FanMedals -> FanMedalSettings(tv = false, modifier = contentModifier)
             MobileSettings.LocalUserBlock -> LocalUserBlockContent(modifier = contentModifier)
             MobileSettings.About -> AboutContent(modifier = contentModifier)
             MobileSettings.Debug -> DebugContent(modifier = contentModifier)
