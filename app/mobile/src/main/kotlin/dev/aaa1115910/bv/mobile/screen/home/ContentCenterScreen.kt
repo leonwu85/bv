@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.mobile.screen.home
 
+import androidx.compose.material3.TextButton
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -955,7 +956,7 @@ private fun LiveChannelPage(
     }
 
     gridState.OnBottomReached(
-        loading = liveViewModel.loading || !liveViewModel.currentHasMore(),
+        loading = liveViewModel.loading || !liveViewModel.currentHasMore() || liveViewModel.needsManualLoad,
         loadMore = liveViewModel::loadMore
     )
 
@@ -1032,6 +1033,10 @@ private fun LiveChannelPage(
                             loading = liveViewModel.loading,
                             emptyText = "暂无直播历史"
                         )
+                    } else if (rooms.isEmpty() && liveViewModel.needsManualLoad && !liveViewModel.loading) {
+                        TextButton(onClick = liveViewModel::loadMore, modifier = Modifier.align(Alignment.Center)) {
+                            Text("暂无可见直播，继续加载")
+                        }
                     } else if (liveViewModel.currentTabType != LiveTabType.History && rooms.isEmpty()) {
                         LoadingOrEmptyContent(
                             loading = liveViewModel.loading,
@@ -1083,6 +1088,11 @@ private fun LiveChannelPage(
                                         )
                                     }
                                 )
+                                if (liveViewModel.needsManualLoad && !liveViewModel.loading) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        TextButton(onClick = liveViewModel::loadMore) { Text("继续加载") }
+                                    }
+                                }
                             }
                         }
                     }

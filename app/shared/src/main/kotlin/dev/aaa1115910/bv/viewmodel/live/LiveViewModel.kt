@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.viewmodel.live
 
+import androidx.compose.runtime.derivedStateOf
+import dev.aaa1115910.bv.repository.LocalUserBlockRepository
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,15 +39,14 @@ enum class LiveTabType {
 @KoinViewModel
 class LiveViewModel(
     private val liveRepository: LiveRepository,
-    private val liveHistoryRepository: LiveHistoryRepository
+    private val liveHistoryRepository: LiveHistoryRepository,
+    private val localUserBlocks: LocalUserBlockRepository
 ) : ViewModel() {
     private val logger = KotlinLogging.logger("LiveViewModel")
 
-    private data class AreaRoomCache(
-        val rooms: List<LiveRoomItem>,
-        val nextPage: Int,
-        val hasMore: Boolean
-    )
+    private var blocked by mutableStateOf(localUserBlocks.blocked.value)
+    private var recommendPaused by mutableStateOf(false)
+    private var areaPaused by mutableStateOf(false)
 
     // ==================== Tab 状态 ====================
 
@@ -60,7 +61,7 @@ class LiveViewModel(
     /**
      * 推荐直播间列表
      */
-    val recommendList = mutableStateListOf<LiveRoomItem>()
+    private var recommendList by mutableStateOf<List<LiveRoomItem>>(emptyList())
 
     /**
      * 推荐列表当前页码
@@ -142,8 +143,15 @@ class LiveViewModel(
      */
     // Cached area pages are immutable snapshots. Switching areas swaps a reference instead
     // of clearing and copying every room on the UI thread.
-    var roomList by mutableStateOf<List<LiveRoomItem>>(emptyList(), referentialEqualityPolicy())
-        private set
+    private var roomList by mutableStateOf<List<LiveRoomItem>>(emptyList(), referentialEqualityPolicy())
+    private val visibleRecommend by derivedStateOf { recommendList.visibleRooms(blocked) }
+    private val visibleArea by derivedStateOf { roomList.visibleRooms(blocked) }
+    val needsManualLoad: Boolean
+        get() = when (currentTabType) {
+            LiveTabType.Recommend -> recommendHasMore && (recommendPaused || visibleRecommend.isEmpty())
+            LiveTabType.Area -> currentSubArea != null && hasMore && (areaPaused || visibleArea.isEmpty())
+            else -> false
+        }
 
     // ==================== 通用状态 ====================
 
@@ -195,9 +203,12 @@ class LiveViewModel(
     private var historyRequestVersion = 0
     private var areaRequestVersion = 0
 
-    private val areaRoomCache = mutableMapOf<String, AreaRoomCache>()
+    private val areaRoomCache = mutableMapOf<String, LiveRoomBatch>()
 
     init {
+        viewModelScope.launch {
+            localUserBlocks.blocked.collect { blocked = it }
+        }
         loadAreas()
         loadRecommend(refresh = true)
     }
@@ -261,41 +272,26 @@ class LiveViewModel(
         }
 
         val targetPage = if (refresh) 1 else recommendPage
+        val previous = if (refresh) emptyList() else recommendList
         val requestVersion = ++recommendRequestVersion
         recommendLoading = true
 
         recommendJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val response = liveRepository.getLiveFeed(page = targetPage)
-                if (response.code == 0) {
-                    val incomingRooms = response.data.cardList.mapNotNull { card ->
-                        if (card.cardType == "small_card_v1") {
-                            card.cardData?.smallCardV1?.toLiveRoomItem()
-                        } else {
-                            null
-                        }
-                    }.distinctBy { it.roomId }
-
-                    withContext(Dispatchers.Main) {
-                        if (requestVersion != recommendRequestVersion) return@withContext
-
-                        if (refresh) {
-                            recommendList.clear()
-                            recommendList.addAll(incomingRooms)
-                        } else {
-                            val existingIds = recommendList.map { it.roomId }.toHashSet()
-                            val uniqueNewRooms = incomingRooms.filter { it.roomId !in existingIds }
-                            recommendList.addAll(uniqueNewRooms)
-                        }
-
-                        recommendHasMore = response.data.hasMore == 1
-                        recommendPage = if (recommendHasMore) targetPage + 1 else targetPage
+                val batch = loadVisibleLiveRooms(previous, targetPage, { localUserBlocks.blocked.value }) { page ->
+                    val response = liveRepository.getLiveFeed(page = page)
+                    if (response.code != 0) error(response.message)
+                    val rooms = response.data.cardList.mapNotNull { card ->
+                        if (card.cardType == "small_card_v1") card.cardData?.smallCardV1?.toLiveRoomItem() else null
                     }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        if (requestVersion != recommendRequestVersion) return@withContext
-                        "加载推荐失败: ${response.message}".toast(BVApp.context)
-                    }
+                    LiveRoomPage(rooms, response.data.hasMore == 1)
+                }
+                withContext(Dispatchers.Main) {
+                    if (requestVersion != recommendRequestVersion) return@withContext
+                    recommendList = batch.rooms
+                    recommendHasMore = batch.hasMore
+                    recommendPage = batch.nextPage
+                    recommendPaused = batch.needsManualLoad
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -303,6 +299,7 @@ class LiveViewModel(
                 logger.error(e) { "Failed to load live feed" }
                 withContext(Dispatchers.Main) {
                     if (requestVersion != recommendRequestVersion) return@withContext
+                    recommendPaused = true
                     "加载推荐失败: ${e.message}".toast(BVApp.context)
                 }
             } finally {
@@ -499,40 +496,23 @@ class LiveViewModel(
 
         val areaContextKey = buildAreaContextKey(area.parentId, area.id)
         val targetPage = if (refresh) 1 else currentPage
-        val previousRooms = roomList
+        val previousRooms = if (refresh) emptyList() else roomList
         val requestVersion = ++areaRequestVersion
         areaLoading = true
 
         areaJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val response = liveRepository.getLiveRoomList(
-                    parentAreaId = area.parentId,
-                    areaId = area.id,
-                    page = targetPage,
-                    pageSize = 30
-                )
-                if (response.code == 0) {
-                    val mergedRooms = mergeLiveRoomPage(previousRooms, response.data.list, refresh)
-                    withContext(Dispatchers.Main) {
-                        if (requestVersion != areaRequestVersion) return@withContext
-                        if (getCurrentAreaContextKey() != areaContextKey) return@withContext
-
-                        roomList = mergedRooms
-                        hasMore = response.data.list.size >= 30
-                        currentPage = if (hasMore) targetPage + 1 else targetPage
-                        areaRoomCache[areaContextKey] = AreaRoomCache(
-                            rooms = mergedRooms,
-                            nextPage = currentPage,
-                            hasMore = hasMore
-                        )
-                    }
-                    logger.info { "Loaded ${response.data.list.size} rooms for area ${area.name}, page $targetPage" }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        if (requestVersion != areaRequestVersion) return@withContext
-                        if (getCurrentAreaContextKey() != areaContextKey) return@withContext
-                        "加载直播间列表失败: ${response.message}".toast(BVApp.context)
-                    }
+                val batch = loadVisibleLiveRooms(previousRooms, targetPage, { localUserBlocks.blocked.value }) { page ->
+                    val response = liveRepository.getLiveRoomList(
+                        parentAreaId = area.parentId, areaId = area.id, page = page, pageSize = 30
+                    )
+                    if (response.code != 0) error(response.message)
+                    LiveRoomPage(response.data.list, response.data.list.size >= 30)
+                }
+                withContext(Dispatchers.Main) {
+                    if (requestVersion != areaRequestVersion || getCurrentAreaContextKey() != areaContextKey) return@withContext
+                    areaRoomCache[areaContextKey] = batch
+                    applyAreaBatch(batch)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -541,6 +521,7 @@ class LiveViewModel(
                 withContext(Dispatchers.Main) {
                     if (requestVersion != areaRequestVersion) return@withContext
                     if (getCurrentAreaContextKey() != areaContextKey) return@withContext
+                    areaPaused = true
                     "加载直播间列表失败: ${e.message}".toast(BVApp.context)
                 }
             } finally {
@@ -560,10 +541,10 @@ class LiveViewModel(
      */
     fun getCurrentRoomList(): List<LiveRoomItem> {
         return when (currentTabType) {
-            LiveTabType.Recommend -> recommendList
+            LiveTabType.Recommend -> visibleRecommend
             LiveTabType.Following -> followingList
             LiveTabType.History -> emptyList()
-            LiveTabType.Area -> roomList
+            LiveTabType.Area -> visibleArea
         }
     }
 
@@ -633,6 +614,13 @@ class LiveViewModel(
         return buildAreaContextKey(area.parentId, area.id)
     }
 
+    private fun applyAreaBatch(batch: LiveRoomBatch) {
+        roomList = batch.rooms
+        currentPage = batch.nextPage
+        hasMore = batch.hasMore
+        areaPaused = batch.needsManualLoad
+    }
+
     private fun restoreAreaCacheOrLoad(area: LiveAreaItem) {
         val areaContextKey = buildAreaContextKey(area.parentId, area.id)
         val cache = areaRoomCache[areaContextKey]
@@ -640,15 +628,14 @@ class LiveViewModel(
             areaJob?.cancel()
             areaRequestVersion++
             areaLoading = false
-            roomList = cache.rooms
-            currentPage = cache.nextPage
-            hasMore = cache.hasMore
+            applyAreaBatch(cache)
             logger.info { "Restore cached rooms for area ${area.name}, size=${cache.rooms.size}, nextPage=${cache.nextPage}" }
             return
         }
         // Never display the previous area's rooms under the newly selected tab while
         // its first request is pending, or paginate using the previous area's viewport.
         roomList = emptyList()
+        areaPaused = false
         currentPage = 1
         hasMore = true
         loadRooms(refresh = true)

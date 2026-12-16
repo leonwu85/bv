@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.tv.screens.main
 
+import androidx.tv.material3.Button
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
@@ -142,7 +143,7 @@ fun LiveContent(
             liveViewModel.currentContentKey() == currentContentKey &&
                 focusLayer == LiveFocusLayer.Content &&
                 !gridState.isScrollInProgress &&
-                count > 0 && !liveViewModel.loading && liveViewModel.currentHasMore() &&
+                count > 0 && !liveViewModel.loading && !liveViewModel.needsManualLoad && liveViewModel.currentHasMore() &&
                 (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= count - 5
         }.distinctUntilChanged().collectLatest { shouldLoadMore ->
             if (shouldLoadMore) {
@@ -232,7 +233,8 @@ fun LiveContent(
             pendingFocusRequest = null
             return@LaunchedEffect
         }
-        if (request.destination == LiveFocusLayer.Content && currentListSize == 0) {
+        if (request.destination == LiveFocusLayer.Content && currentListSize == 0 &&
+            (liveViewModel.loading || !liveViewModel.needsManualLoad)) {
             if (!liveViewModel.loading) pendingFocusRequest = null
             return@LaunchedEffect
         }
@@ -245,6 +247,19 @@ fun LiveContent(
         }
         requester.requestFocusWithRetry()
         if (pendingFocusRequest == request) pendingFocusRequest = null
+    }
+
+    var focusedRoomId by remember(currentContentKey) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(currentRoomList, pageActive) {
+        val roomId = focusedRoomId ?: return@LaunchedEffect
+        if (!pageActive || currentRoomList.any { it.roomId == roomId }) return@LaunchedEffect
+        focusedRoomId = null
+        if (focusLayer == LiveFocusLayer.ParentNav || focusLayer == LiveFocusLayer.SubNav) return@LaunchedEffect
+        if (currentRoomList.isEmpty() && !liveViewModel.needsManualLoad) {
+            (if (hasSubNav) subNavFocusRequester else navFocusRequester).requestFocusWithRetry()
+        } else {
+            pendingFocusRequest = LiveFocusRequest(currentContentKey, LiveFocusLayer.Content)
+        }
     }
 
     BackHandler(focusLayer != null) {
@@ -416,6 +431,14 @@ fun LiveContent(
         ) {
             if (currentListSize == 0 && liveViewModel.loading) {
                 LoadingTip(deferIndicatorUntilInteractionIdle = true)
+            } else if (currentListSize == 0 && liveViewModel.needsManualLoad) {
+                Button(
+                    modifier = Modifier.align(Alignment.Center).focusRequester(contentFocusRequester),
+                    onClick = {
+                        pendingFocusRequest = LiveFocusRequest(currentContentKey, LiveFocusLayer.Content)
+                        liveViewModel.loadMore()
+                    }
+                ) { androidx.tv.material3.Text("暂无可见直播，继续加载") }
             } else if (currentListSize == 0) {
                 // 空状态提示
                 Box(
@@ -485,7 +508,7 @@ fun LiveContent(
                     } else {
                         itemsIndexed(
                             items = currentRoomList,
-                            key = { index, room -> "$index:${room.roomId}" },
+                            key = { _, room -> room.roomId },
                             contentType = { _, _ -> "live_room" }
                         ) { index, room ->
                             LiveRoomCard(
@@ -504,12 +527,18 @@ fun LiveContent(
                                     )
                                 },
                                 onFocus = {
+                                    focusedRoomId = room.roomId
                                     logger.debug { "Focus on room ${room.roomId}" }
                                 }
                             )
                         }
                     }
 
+                    if (liveViewModel.needsManualLoad && !liveViewModel.loading) {
+                        item(key = "live_continue") {
+                            Button(onClick = liveViewModel::loadMore) { androidx.tv.material3.Text("继续加载") }
+                        }
+                    }
                     // 加载中提示
                     if (liveViewModel.loading) {
                         item(key = "live_loading", contentType = "loading") {
