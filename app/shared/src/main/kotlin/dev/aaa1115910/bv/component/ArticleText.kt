@@ -31,10 +31,6 @@ fun ArticleText(nodes: List<ArticleTextNode>, tv: Boolean, onOpen: (String) -> U
         articleTextSpans(nodes, dark, scheme.primary, tv) { open.value(it) }
     }
     Text(text, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
-    // Remote controls need separate, focusable actions in reading order.
-    if (tv) nodes.forEach { node ->
-        node.linkUrl?.let { url -> OpusAction(node.text, true) { onOpen(url) } }
-    }
 }
 
 internal fun articleTextSpans(

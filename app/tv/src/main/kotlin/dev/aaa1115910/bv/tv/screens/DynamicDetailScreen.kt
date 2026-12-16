@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.Icons
@@ -54,14 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +79,7 @@ import dev.aaa1115910.bv.tv.activities.dynamic.DynamicDetailActivity
 import dev.aaa1115910.bv.tv.activities.video.SeasonInfoActivity
 import dev.aaa1115910.bv.tv.activities.video.VideoInfoActivity
 import dev.aaa1115910.bv.tv.component.ArticleContent
+import dev.aaa1115910.bv.tv.component.ArticleLinkFocus
 import dev.aaa1115910.bv.tv.component.CommentImagePreviewDialog
 import dev.aaa1115910.bv.tv.component.CommentPanel
 import dev.aaa1115910.bv.tv.component.TvDynamicImageUseCase
@@ -131,7 +130,8 @@ fun DynamicDetailScreen(
     val likeButtonFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
+    val links = remember(dynamicId) { ArticleLinkFocus() }
+    var reading by remember { mutableStateOf(false) }
     val requestBottomButtonFocus = {
         if (dynamicDetailViewModel.isLiking) {
             commentButtonFocusRequester.requestFocus()
@@ -144,6 +144,14 @@ fun DynamicDetailScreen(
     LaunchedEffect(isLoading, dynamicItem != null) {
         if (!isLoading && dynamicItem != null) {
             contentFocusRequester.requestFocus()
+        }
+    }
+
+    // Full text can arrive after the initial content focus. Do not steal focus from the toolbar.
+    LaunchedEffect(dynamicDetailViewModel.articleParagraphs, isLoading) {
+        if (!isLoading && dynamicDetailViewModel.articleParagraphs.isNotEmpty()) {
+            withFrameNanos { }
+            if (reading) links.move(down = true)
         }
     }
 
@@ -278,33 +286,33 @@ fun DynamicDetailScreen(
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(contentFocusRequester)
-                        .focusable()
-                        .onKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown) {
-                                when (event.key) {
-                                    Key.DirectionUp -> {
-                                        // 如果还能向上滚动，则滚动并消费事件
-                                        if (listState.canScrollBackward) {
-                                            scope.launch {
-                                                listState.animateScrollBy(-200f)
-                                            }
-                                            return@onKeyEvent true
-                                        }
-                                    }
-                                    Key.DirectionDown -> {
-                                        // 如果还能向下滚动，则滚动并消费事件
-                                        if (listState.canScrollForward) {
-                                            scope.launch {
-                                                listState.animateScrollBy(200f)
-                                            }
-                                            return@onKeyEvent true
-                                        }
-                                    }
-                                }
+                        .onGloballyPositioned { links.viewport = it }
+                        .onPreviewKeyEvent { event ->
+                            if (reading && links.actions.isNotEmpty() &&
+                                (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                            ) return@onPreviewKeyEvent true
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            val down = when (event.key) {
+                                Key.DirectionUp -> false
+                                Key.DirectionDown -> true
+                                else -> return@onPreviewKeyEvent false
                             }
-                            return@onKeyEvent false
-                        },
+                            if (links.move(down)) return@onPreviewKeyEvent true
+                            val canScroll = if (down) listState.canScrollForward else listState.canScrollBackward
+                            if (canScroll) {
+                                // Release the button before scrolling it away. Confirm must not
+                                // activate a previous link while reading a block of plain text.
+                                links.startScroll(down, contentFocusRequester)
+                                scope.launch { listState.animateScrollBy(if (down) 200f else -200f) }
+                                true
+                            } else if (links.actions.isNotEmpty()) {
+                                if (down) requestBottomButtonFocus()
+                                true
+                            } else false
+                        }
+                        .focusRequester(contentFocusRequester)
+                        .onFocusChanged { reading = it.isFocused }
+                        .focusable(),
                     state = listState,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
                         horizontal = 48.dp,
@@ -317,6 +325,7 @@ fun DynamicDetailScreen(
                         DynamicContentSection(
                             dynamicItem = dynamicItem!!,
                             articleParagraphs = dynamicDetailViewModel.articleParagraphs,
+                            links = links,
                             onClickVideo = { aid ->
                                 VideoInfoActivity.actionStart(
                                     context = context,
@@ -350,6 +359,12 @@ fun DynamicDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionUp ||
+                                links.actions.isEmpty()
+                            ) return@onPreviewKeyEvent false
+                            links.move(down = false, fromToolbar = true) || contentFocusRequester.requestFocus()
+                        }
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f))
                         .padding(horizontal = 48.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -598,7 +613,8 @@ private fun DynamicItem.imagePreviewPictures(): List<Picture> =
 @Composable
 private fun DynamicContentSection(
     dynamicItem: DynamicItem,
-    articleParagraphs: List<ArticleParagraph> = emptyList(),
+    articleParagraphs: List<ArticleParagraph>,
+    links: ArticleLinkFocus,
     onClickVideo: (Long) -> Unit,
     onClickPgc: (Int, Int) -> Unit
 ) {
@@ -606,7 +622,7 @@ private fun DynamicContentSection(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (dynamicItem.type != DynamicType.Article && articleParagraphs.isNotEmpty()) {
-            ArticleContent(paragraphs = articleParagraphs)
+            ArticleContent(links = links, paragraphs = articleParagraphs)
             return@Column
         }
         when (dynamicItem.type) {
@@ -814,6 +830,7 @@ private fun DynamicContentSection(
                     val paragraphs = articleParagraphs
                     if (paragraphs.isNotEmpty()) {
                         ArticleContent(
+                            links = links,
                             paragraphs = paragraphs
                         )
                     } else {

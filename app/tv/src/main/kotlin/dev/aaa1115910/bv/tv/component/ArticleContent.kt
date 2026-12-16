@@ -27,7 +27,8 @@ import dev.aaa1115910.biliapi.entity.user.ArticleParagraph
  * 注意：此组件用于 LazyColumn 内部，因此使用 Column 而非 LazyColumn
  */
 @Composable
-fun ArticleContent(
+internal fun ArticleContent(
+    links: ArticleLinkFocus,
     modifier: Modifier = Modifier,
     paragraphs: List<ArticleParagraph>
 ) {
@@ -40,24 +41,28 @@ fun ArticleContent(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        paragraphs.forEachIndexed { index, paragraph ->
+        paragraphs.forEach { paragraph ->
             when (paragraph) {
                 is ArticleParagraph.LegacyHtml -> dev.aaa1115910.bv.component.ArticleHtml(paragraph.html, Modifier.fillMaxWidth(), open)
                 is ArticleParagraph.LinkCard -> {
                     val url = paragraph.url
                     if (url == null) Text(paragraph.title)
-                    else dev.aaa1115910.bv.component.OpusAction(paragraph.title, true) { open(url) }
+                    else ArticleAction(links, paragraph.title) { open(url) }
                 }
                 is ArticleParagraph.QuoteParagraph -> {
                     ArticleContent(
                         modifier = Modifier.fillMaxWidth().drawBehind {
                             drawRect(linkColor, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
                         }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+                        links = links,
                         paragraphs = paragraph.children
                     )
                 }
                 is ArticleParagraph.TextParagraph -> {
                     ArticleText(paragraph.nodes, tv = true, onOpen = open)
+                    paragraph.nodes.forEach { node ->
+                        node.linkUrl?.let { url -> ArticleAction(links, node.text) { open(url) } }
+                    }
                 }
                 is ArticleParagraph.PicturesParagraph -> {
                     PicturesParagraphContent(paragraph = paragraph)
