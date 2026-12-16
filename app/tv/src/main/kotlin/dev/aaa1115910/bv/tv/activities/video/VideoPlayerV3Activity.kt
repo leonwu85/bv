@@ -265,10 +265,12 @@ class VideoPlayerV3Activity : TvComponentActivity() {
         playerViewModel.videoPlayer?.pause()
         playerViewModel.danmakuPlayer?.pause()
         
-        // 暂停直播弹幕
-        if (playerViewModel.isLive) {
-            playerViewModel.stopLiveDanmaku()
-        }
+        playerViewModel.setLiveVisible(false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playerViewModel.setLiveVisible(true)
     }
 
     private fun initVideoPlayer(isLive: Boolean = false) {

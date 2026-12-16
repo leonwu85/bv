@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.mobile.settings
 
+import androidx.datastore.preferences.core.Preferences
 import dev.aaa1115910.bv.mobile.util.MobileMpvOptions
 import dev.aaa1115910.bv.settings.PlayerSettingsProvider
 import dev.aaa1115910.bv.settings.PlayerSettingsSource
@@ -104,6 +105,8 @@ object MobilePlayerSettingsSource : PlayerSettingsSource {
     override val playerDefaultStartPosition get() = MobilePrefs.playerDefaultStartPosition
     override val playerShowDebugInfo get() = MobilePrefs.playerShowDebugInfo
     override val liveIncognitoMode get() = MobilePrefs.liveIncognitoMode
+    override fun hidesLiveHistory(values: Preferences): Boolean =
+        values[MobilePrefKeys.liveIncognitoModeKey] != false || values[MobilePrefKeys.incognitoModeKey] == true
     override val preferOfficialCdn get() = MobilePrefs.preferOfficialCdn
     override val cdnService get() = MobilePrefs.cdnService
     override val liveCdnUrl get() = MobilePrefs.liveCdnUrl

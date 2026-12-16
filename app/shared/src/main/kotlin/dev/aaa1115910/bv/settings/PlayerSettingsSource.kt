@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.settings
 
+import dev.aaa1115910.bv.util.PrefKeys
+import androidx.datastore.preferences.core.Preferences
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import dev.aaa1115910.biliapi.entity.ApiType
@@ -85,6 +87,8 @@ interface PlayerSettingsSource {
     val playerDefaultStartPosition: PlayerDefaultStartPosition
     val playerShowDebugInfo: Boolean
     val liveIncognitoMode: Boolean
+    fun hidesLiveHistory(values: Preferences): Boolean =
+        values[PrefKeys.prefLiveIncognitoModeKey] != false || values[PrefKeys.prefIncognitoModeKey] == true
     val preferOfficialCdn: Boolean
     val cdnService: CdnService
     val liveCdnUrl: String

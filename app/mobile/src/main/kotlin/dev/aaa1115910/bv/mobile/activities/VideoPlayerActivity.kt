@@ -804,6 +804,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun releasePlayerForRelaunch() {
+        if (playerViewModel.isLive) playerViewModel.releaseLiveRoom()
         playerViewModel.videoPlayer?.release()
         playerViewModel.videoPlayer = null
         playerViewModel.danmakuPlayer?.release()
@@ -1130,7 +1131,7 @@ class VideoPlayerActivity : ComponentActivity() {
             return
         }
         if (playerViewModel.isLive) {
-            playerViewModel.stopLiveDanmaku()
+            playerViewModel.setLiveVisible(false)
         } else {
             if (!playerViewModel.listeningOffline) playerViewModel.videoPlayer?.pause()
             playerViewModel.danmakuPlayer?.pause()
@@ -1139,6 +1140,6 @@ class VideoPlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        playerViewModel.resumeLiveDanmakuIfNeeded()
+        playerViewModel.setLiveVisible(true)
     }
 }

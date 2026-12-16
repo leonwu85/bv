@@ -1,5 +1,11 @@
 package dev.aaa1115910.bv.viewmodel
 
+import dev.aaa1115910.bv.viewmodel.live.LiveWatchMonitor
+import dev.aaa1115910.biliapi.repositories.LiveWatchApi
+import dev.aaa1115910.biliapi.repositories.WatchRoom
+import dev.aaa1115910.bv.repository.liveWatchEnabled
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import dev.aaa1115910.bv.repository.autoWearMedal
 import kotlinx.coroutines.flow.first
 import dev.aaa1115910.bv.repository.UserRepository
@@ -491,20 +497,8 @@ class VideoPlayerV3ViewModel(
         invalidatePreparedAutoPlayTarget()
         cancelVodPlayUrlAutoRefresh()
 
-        // 清理直播重连任务
-        liveRetryJob?.cancel()
-        liveRetryJob = null
+        releaseLiveRoom()
 
-        // 清理直播URL刷新任务
-        liveUrlRefreshJob?.cancel()
-        liveUrlRefreshJob = null
-
-        liveRoomEntryReportJob?.cancel()
-        liveRoomEntryReportJob = null
-
-        // 清理直播弹幕资源
-        stopLiveDanmaku()
-        
         try {
             videoPlayer?.release()
             videoPlayer = null
@@ -4571,30 +4565,28 @@ class VideoPlayerV3ViewModel(
 
     private fun ensureLiveRoomEntryReported(roomId: Int) {
         if (!isLive || roomId <= 0) return
-        if (settings.liveIncognitoMode) {
-            logger.fInfo { "Skip live room entry report in live incognito mode: roomId=$roomId" }
-            return
-        }
-        if (!liveRepository.canReportRoomEntryAction()) {
-            logger.fInfo { "Skip live room entry report because auth is unavailable: roomId=$roomId" }
-            return
-        }
+        val account = userRepository.liveAccount() ?: return
         if (reportedLiveRoomId == roomId || reportingLiveRoomId == roomId) {
             return
         }
 
         liveRoomEntryReportJob?.cancel()
         reportingLiveRoomId = roomId
-        liveRoomEntryReportJob = viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                liveRepository.reportRoomEntryAction(roomId)
-            }.onSuccess {
-                reportedLiveRoomId = roomId
-                logger.fInfo { "Reported live room entry successfully: roomId=$roomId" }
-            }.onFailure {
-                logger.fWarn { "Report live room entry failed: roomId=$roomId, error=${it.message}" }
+        liveRoomEntryReportJob = viewModelScope.launch {
+            try {
+                val prefs = BVApp.dataStoreManager.preferenceFlow.first()
+                if (settings.hidesLiveHistory(prefs) || !userRepository.matches(account) ||
+                    roomId != liveRoomId || !liveRepository.canReportRoomEntryAction()
+                ) return@launch
+                withContext(Dispatchers.IO) { liveRepository.reportRoomEntryAction(roomId) }
+                if (roomId == liveRoomId && userRepository.matches(account)) reportedLiveRoomId = roomId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                logger.fWarn { "Report live room entry failed: roomId=$roomId" }
+            } finally {
+                if (reportingLiveRoomId == roomId) reportingLiveRoomId = null
             }
-            reportingLiveRoomId = null
         }
     }
 
@@ -5238,11 +5230,75 @@ class VideoPlayerV3ViewModel(
         )
     }
     
-    /**
-     * 加载直播流（带画质信息）
-     * @param roomId 直播间ID
-     * @param qn 请求的画质编号，默认使用当前网络对应的直播清晰度
-     */
+    private var watchRoom: WatchRoom? = null
+    private var watchObserver: Job? = null
+    private var activeLiveRoom = 0
+    private var liveVisible = false
+
+    private fun observeLivePlayback(roomId: Int, room: WatchRoom) {
+        if (room == watchRoom && watchObserver?.isActive == true) return
+        watchObserver?.cancel()
+        watchRoom = room
+        if (!room.valid) return
+        watchObserver = viewModelScope.launch {
+            snapshotFlow { userRepository.liveAccount() }.collectLatest { account ->
+                if (account == null || account.csrf.isBlank()) return@collectLatest
+                val permission = BVApp.dataStoreManager.preferenceFlow
+                    .liveWatchEnabled(account.uid, settings::hidesLiveHistory)
+                permission.collectLatest permission@{ enabled ->
+                    if (!enabled) return@permission
+                    // A new account, room or permission owns a separate child job and sequence.
+                    val watch = LiveWatchMonitor(this)
+                    fun playing(): Boolean = isLive && liveRoomId == roomId && watchRoom == room &&
+                        userRepository.matches(account) && loadState == RequestState.Success &&
+                        videoPlayer?.isPlaying == true && videoPlayer?.isBuffering != true
+                    try {
+                        while (isActive) {
+                            watch.update(
+                                room, playing(), ::playing,
+                                device = {
+                                    withContext(Dispatchers.IO) {
+                                        WebDeviceCookieSync.liveDevice() ?: LiveWatchApi.deviceForRoom(room.id)
+                                    }
+                                },
+                                send = { session, sequence, challenge ->
+                                    withContext(Dispatchers.IO) {
+                                        LiveWatchApi.report(account, session, sequence, challenge)
+                                    }
+                                }
+                            )
+                            delay(500)
+                        }
+                    } finally {
+                        watch.stop()
+                    }
+                }
+            }
+        }
+    }
+
+    fun releaseLiveRoom() {
+        watchObserver?.cancel()
+        watchObserver = null
+        watchRoom = null
+        activeLiveRoom = 0
+        liveLoadJob?.cancel()
+        liveRetryJob?.cancel()
+        liveUrlRefreshJob?.cancel()
+        liveRoomEntryReportJob?.cancel()
+        reportingLiveRoomId = null
+        reportedLiveRoomId = null
+        autoWearJob?.cancel()
+        medalRoom = null
+        stopLiveDanmaku()
+    }
+
+    fun setLiveVisible(visible: Boolean) {
+        liveVisible = visible
+        if (!isLive) return
+        if (visible) resumeLiveDanmakuIfNeeded() else stopLiveDanmaku()
+    }
+
     private var liveLoadJob: Job? = null
     private var autoWearJob: Job? = null
     private var medalRoom: Pair<Long, Int>? = null
@@ -5272,7 +5328,17 @@ class VideoPlayerV3ViewModel(
         }
     }
 
+    /**
+     * 加载直播流（带画质信息）
+     * @param roomId 直播间ID
+     * @param qn 请求的画质编号，默认使用当前网络对应的直播清晰度
+     */
     fun loadLiveStreamWithQuality(roomId: Int, qn: Int = defaultLiveQnForCurrentNetwork()) {
+        if (activeLiveRoom != roomId) {
+            releaseLiveRoom()
+            activeLiveRoom = roomId
+            liveAnchorId = 0
+        }
         resetVodBufferRecovery()
         cancelVodPlayUrlAutoRefresh()
         viewPoints = emptyList()
@@ -5286,10 +5352,6 @@ class VideoPlayerV3ViewModel(
         consecutiveRefreshFailures = 0
 
         liveLoadJob?.cancel()
-        if (medalRoom?.second != roomId) {
-            autoWearJob?.cancel()
-            medalRoom = null
-        }
         liveLoadJob = viewModelScope.launch(Dispatchers.IO) {
             logger.fInfo { "Load live stream with quality: roomId=$roomId, qn=$qn" }
             withContext(Dispatchers.Main) { loadState = RequestState.Doing }
@@ -5340,10 +5402,11 @@ class VideoPlayerV3ViewModel(
                     loadState = RequestState.Success
                 }
                 logger.fInfo { "Live stream loaded successfully with quality ${playInfo.currentQn}" }
-                ensureLiveRoomEntryReported(roomId)
-                // 播放成功后自动启动直播弹幕（仅首次加载，画质切换时不重启弹幕）
-                if (liveWebSocket == null) {
-                    startLiveDanmaku(roomId)
+                withContext(Dispatchers.Main) {
+                    if (isLive && liveRoomId == roomId) {
+                        ensureLiveRoomEntryReported(roomId)
+                        resumeLiveDanmakuIfNeeded()
+                    }
                 }
                 // 调度URL刷新
                 scheduleLiveUrlRefresh()
@@ -5367,6 +5430,9 @@ class VideoPlayerV3ViewModel(
                 data.roomInfo?.let { room ->
                     liveAnchorId = room.uid
                     autoWearForRoom(roomId, room.uid)
+                    observeLivePlayback(roomId, WatchRoom(
+                        room.roomId.takeIf { it > 0 } ?: roomId, room.uid, room.parentAreaId, room.areaId
+                    ))
                     if (room.title.isNotBlank()) title = room.title
                     liveCover = room.cover
                     liveBackground = room.appBackground
@@ -5671,6 +5737,7 @@ class VideoPlayerV3ViewModel(
                 videoPlayer?.start()
                 loadState = RequestState.Success
             }
+            withContext(Dispatchers.Main) { resumeLiveDanmakuIfNeeded() }
             logger.fInfo { "Live stream retry successful, new URL loaded" }
             // 重置刷新失败计数并重新调度刷新
             consecutiveRefreshFailures = 0
@@ -5764,6 +5831,7 @@ class VideoPlayerV3ViewModel(
             // 调度下一次刷新
             scheduleLiveUrlRefresh()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             logger.fError { "Error refreshing live URL: ${e.message}" }
             consecutiveRefreshFailures++
             if (consecutiveRefreshFailures < MAX_REFRESH_FAILURES) {
@@ -5840,7 +5908,7 @@ class VideoPlayerV3ViewModel(
     /**
      * 启动直播弹幕
      */
-    fun startLiveDanmaku(roomId: Int) {
+    private fun startLiveDanmaku(roomId: Int) {
         if (roomId <= 0) {
             logger.fWarn { "Invalid room id: $roomId" }
             return
@@ -5858,7 +5926,7 @@ class VideoPlayerV3ViewModel(
         }
         
         // 连接 WebSocket
-        liveWebSocket = viewModelScope.launch(Dispatchers.IO) {
+        liveWebSocket = viewModelScope.launch {
             runCatching {
                 logger.fInfo { "Getting live danmaku info for room $roomId" }
                 val danmuInfo = BiliLiveHttpApi.getLiveDanmuInfo(roomId, sessData = Prefs.sessData)
@@ -5878,9 +5946,9 @@ class VideoPlayerV3ViewModel(
                     logger.fError { "Failed to get real room id: data.roomId is null" }
                     return@launch
                 }
-                withContext(Dispatchers.Main) {
-                    liveTime = playInfo.data?.liveTime?.takeIf { it > 0 }
-                }
+                currentCoroutineContext().ensureActive()
+                if (!liveVisible || liveRoomId != roomId) return@launch
+                liveTime = playInfo.data?.liveTime?.takeIf { it > 0 }
                 
                 logger.fInfo { "Real room id: $realRoomId, starting WebSocket connection" }
                 
@@ -5921,6 +5989,7 @@ class VideoPlayerV3ViewModel(
                     }
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 logger.fError { "Live danmaku connection failed: ${e.message}\n${e.stackTraceToString()}" }
             }
         }
@@ -5929,7 +5998,8 @@ class VideoPlayerV3ViewModel(
     }
 
     fun resumeLiveDanmakuIfNeeded() {
-        if (!isLive || liveRoomId <= 0 || liveWebSocket != null) return
+        if (!liveVisible || !isLive || liveRoomId <= 0 || loadState != RequestState.Success) return
+        if (liveWebSocket?.isActive == true || liveWebSocketInner?.isActive == true) return
         startLiveDanmaku(liveRoomId)
     }
     

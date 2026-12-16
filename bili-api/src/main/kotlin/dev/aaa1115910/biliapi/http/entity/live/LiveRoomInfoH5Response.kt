@@ -19,7 +19,10 @@ data class LiveRoomInfoH5RoomInfo(
     val title: String = "",
     val cover: String = "",
     @SerialName("app_background")
-    val appBackground: String = ""
+    val appBackground: String = "",
+    @SerialName("parent_area_id") val parentAreaId: Int = 0,
+    @SerialName("area_id") val areaId: Int = 0,
+    @SerialName("room_id") val roomId: Int = 0
 )
 
 @Serializable

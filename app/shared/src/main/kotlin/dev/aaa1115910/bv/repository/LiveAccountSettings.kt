@@ -1,5 +1,9 @@
 package dev.aaa1115910.bv.repository
 
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import de.schnettler.datastore.manager.PreferenceRequest
 import dev.aaa1115910.biliapi.repositories.FanMedal
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import dev.aaa1115910.biliapi.repositories.LiveAccount
@@ -12,6 +16,19 @@ fun UserRepository.liveAccount(): LiveAccount? =
 
 fun UserRepository.matches(account: LiveAccount): Boolean =
     isLogin && account.uid == uid && account.session == sessData && account.csrf == biliJct
+
+fun liveWatchPreference(uid: Long) =
+    PreferenceRequest(booleanPreferencesKey("live_watch_duration_$uid"), false)
+
+internal fun Flow<Preferences>.liveWatchEnabled(
+    uid: Long,
+    hidesHistory: (Preferences) -> Boolean
+): Flow<Boolean> {
+    val key = liveWatchPreference(uid).key
+    return map { prefs -> prefs[key] == true && !hidesHistory(prefs) }
+        .catch { emit(false) }
+        .distinctUntilChanged()
+}
 
 class LiveAccountSettings(uid: Long) {
     private val store = BVApp.dataStoreManager

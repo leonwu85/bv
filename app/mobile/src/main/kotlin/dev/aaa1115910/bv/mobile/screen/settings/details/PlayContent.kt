@@ -1,5 +1,9 @@
 package dev.aaa1115910.bv.mobile.screen.settings.details
 
+import org.koin.compose.getKoin
+import dev.aaa1115910.bv.repository.UserRepository
+import dev.aaa1115910.bv.repository.liveWatchPreference
+import androidx.compose.ui.platform.LocalInspectionMode
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -30,6 +34,8 @@ fun PlayContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val user = if (LocalInspectionMode.current) null else getKoin().get<UserRepository>()
+    val accountId = user?.uid?.takeIf { user.isLogin && it > 0 }
     val danmakuSmartFilterSupported = DanmakuSmartFilterPolicy.isSupported()
 
     LazyColumn(
@@ -184,6 +190,12 @@ fun PlayContent(
                 switchPreference(
                     title = "直播隐藏观看记录",
                     prefReq = MobilePrefKeys.liveIncognitoModeRequest,
+                    onCheckedChange = { true }
+                )
+                if (accountId != null) switchPreference(
+                    title = "上报直播观看时长",
+                    summary = "仅当前账号生效。隐藏观看记录时不上报，后台继续播放时计时。",
+                    prefReq = liveWatchPreference(accountId),
                     onCheckedChange = { true }
                 )
             }

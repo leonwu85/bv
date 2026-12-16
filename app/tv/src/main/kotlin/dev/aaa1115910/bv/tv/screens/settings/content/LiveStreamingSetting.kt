@@ -1,5 +1,12 @@
 package dev.aaa1115910.bv.tv.screens.settings.content
 
+import org.koin.compose.getKoin
+import dev.aaa1115910.bv.repository.UserRepository
+import dev.aaa1115910.bv.repository.liveWatchPreference
+import dev.aaa1115910.bv.BVApp
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +40,9 @@ fun LiveStreamingSetting(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val user = getKoin().get<UserRepository>()
+    val accountId = user.uid.takeIf { user.isLogin && it > 0 }
+    val scope = rememberCoroutineScope()
     var defaultLiveQuality by remember { mutableStateOf(LiveQualityPreference.fromQn(Prefs.defaultLiveQn)) }
     var defaultLiveCodec by remember { mutableStateOf(Prefs.defaultLiveCodec) }
     var liveIncognitoMode by remember { mutableStateOf(Prefs.liveIncognitoMode) }
@@ -63,6 +73,20 @@ fun LiveStreamingSetting(
                         onCheckedChange = {
                             liveIncognitoMode = it
                             Prefs.liveIncognitoMode = it
+                        }
+                    )
+                }
+                if (accountId != null) item(key = "watch-$accountId") {
+                    val preference = remember(accountId) { liveWatchPreference(accountId) }
+                    val enabled by remember(preference) {
+                        BVApp.dataStoreManager.getPreferenceFlow(preference)
+                    }.collectAsState(false)
+                    SettingSwitchListItem(
+                        title = "上报直播观看时长",
+                        supportText = "仅当前账号生效。隐藏观看记录时不上报，后台继续播放时计时。",
+                        checked = enabled,
+                        onCheckedChange = { value ->
+                            scope.launch { BVApp.dataStoreManager.editPreference(preference.key, value) }
                         }
                     )
                 }

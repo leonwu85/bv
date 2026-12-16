@@ -10,6 +10,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 object WebDeviceCookieSync {
     private val logger = KotlinLogging.logger {}
 
+    internal fun liveDevice(): String? = runCatching {
+        CookieManager.getInstance().getCookie("https://live.bilibili.com/")?.split(';')
+            ?.map { it.trim() }?.firstOrNull { it.startsWith("LIVE_BUVID=") }
+            ?.substringAfter('=')?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     internal fun verificationCookies(): WebDeviceCookies? = runCatching {
         WebDeviceCookies.fromCookieHeader(CookieManager.getInstance().getCookie("https://api.bilibili.com/"))
     }.getOrNull()
