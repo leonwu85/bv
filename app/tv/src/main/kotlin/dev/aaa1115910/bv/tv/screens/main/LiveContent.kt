@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aaa1115910.biliapi.entity.live.LiveAreaItem
+import dev.aaa1115910.biliapi.entity.live.LiveRoomItem
 import dev.aaa1115910.bv.tv.R
 import dev.aaa1115910.bv.tv.activities.video.VideoPlayerV3Activity
 import dev.aaa1115910.bv.tv.component.live.LiveHistoryCard
@@ -94,6 +95,7 @@ private data class LiveFocusRequest(
     val contentKey: String,
     val destination: LiveFocusLayer,
     val countBeforeLoad: Int? = null,
+    val roomIndex: Int? = null,
 )
 
 // The retry button occupies the slot immediately after the last room.
@@ -104,6 +106,26 @@ internal fun liveFocusAfterLoad(previousCount: Int, count: Int, canRetry: Boolea
         count > 0 -> count - 1
         else -> null
     }
+
+// Several rooms from one host can disappear together. Follow the surviving
+// neighbour in the old reading order, even if earlier rows have shifted.
+internal fun liveNeighbourIndex(
+    previous: List<LiveRoomItem>,
+    current: List<LiveRoomItem>,
+    focusedId: Int
+): Int? {
+    if (current.isEmpty() || current.any { it.roomId == focusedId }) return null
+    val oldIndex = previous.indexOfFirst { it.roomId == focusedId }
+    if (oldIndex < 0) return null
+    val positions = current.indices.associateBy { current[it].roomId }
+    for (i in oldIndex + 1..previous.lastIndex) {
+        positions[previous[i].roomId]?.let { return it }
+    }
+    for (i in oldIndex - 1 downTo 0) {
+        positions[previous[i].roomId]?.let { return it }
+    }
+    return oldIndex.coerceAtMost(current.lastIndex)
+}
 
 private const val LIVE_PAGINATION_IDLE_MS = 120L
 
@@ -143,9 +165,11 @@ fun LiveContent(
     val gridItemFocusRequester = remember(currentContentKey) { FocusRequester() }
     val loading = liveViewModel.loading
     val canRetry = liveViewModel.needsManualLoad
-    val countBeforeLoad = pendingFocusRequest?.takeIf { it.contentKey == currentContentKey }?.countBeforeLoad
+    val activeRequest = pendingFocusRequest?.takeIf { it.contentKey == currentContentKey }
+    val countBeforeLoad = activeRequest?.countBeforeLoad
     val manualLoading = countBeforeLoad != null && loading
     val targetIndex = countBeforeLoad?.let { liveFocusAfterLoad(it, currentListSize, canRetry) }
+        ?: activeRequest?.roomIndex?.coerceAtMost(currentRoomList.lastIndex)
 
     fun loadMoreWithFocus() {
         if (liveViewModel.loading) return
@@ -153,8 +177,8 @@ fun LiveContent(
         liveViewModel.loadMore()
     }
 
-    fun cancelLoadFocus() {
-        if (pendingFocusRequest?.countBeforeLoad != null) pendingFocusRequest = null
+    fun cancelGridFocus() {
+        if (pendingFocusRequest?.destination == LiveFocusLayer.Content) pendingFocusRequest = null
     }
 
     // Observe layout in a flow, not in composition: scrolling and measuring must not
@@ -289,15 +313,28 @@ fun LiveContent(
     }
 
     var focusedRoomId by remember(currentContentKey) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(currentRoomList, pageActive) {
+    var previousRooms by remember(currentContentKey) { mutableStateOf(currentRoomList) }
+    LaunchedEffect(currentContentKey, currentRoomList, pageActive) {
+        val previous = previousRooms
+        previousRooms = currentRoomList
+        if (!pageActive) {
+            focusedRoomId = null
+            return@LaunchedEffect
+        }
         val roomId = focusedRoomId ?: return@LaunchedEffect
-        if (!pageActive || currentRoomList.any { it.roomId == roomId }) return@LaunchedEffect
+        if (currentRoomList.any { it.roomId == roomId }) return@LaunchedEffect
         focusedRoomId = null
-        if (focusLayer == LiveFocusLayer.ParentNav || focusLayer == LiveFocusLayer.SubNav) return@LaunchedEffect
-        if (currentRoomList.isEmpty() && !liveViewModel.needsManualLoad) {
+        if (pendingFocusRequest != null || focusLayer == LiveFocusLayer.ParentNav ||
+            focusLayer == LiveFocusLayer.SubNav
+        ) return@LaunchedEffect
+        if (currentRoomList.isEmpty() && !canRetry) {
             (if (hasSubNav) subNavFocusRequester else navFocusRequester).requestFocusWithRetry()
         } else {
-            pendingFocusRequest = LiveFocusRequest(currentContentKey, LiveFocusLayer.Content)
+            pendingFocusRequest = LiveFocusRequest(
+                currentContentKey,
+                LiveFocusLayer.Content,
+                roomIndex = liveNeighbourIndex(previous, currentRoomList, roomId)
+            )
         }
     }
 
@@ -353,7 +390,8 @@ fun LiveContent(
                             .padding(end = 80.dp)
                             .onFocusChanged {
                                 if (it.hasFocus) {
-                                    cancelLoadFocus()
+                                    cancelGridFocus()
+                                    focusedRoomId = null
                                     focusLayer = LiveFocusLayer.ParentNav
                                 } else if (focusLayer == LiveFocusLayer.ParentNav) {
                                     focusLayer = null
@@ -423,7 +461,8 @@ fun LiveContent(
                             .padding(end = 80.dp)
                             .onFocusChanged {
                                 if (it.hasFocus) {
-                                    cancelLoadFocus()
+                                    cancelGridFocus()
+                                    focusedRoomId = null
                                     focusLayer = LiveFocusLayer.SubNav
                                 } else if (focusLayer == LiveFocusLayer.SubNav) {
                                     focusLayer = null
@@ -568,7 +607,7 @@ fun LiveContent(
                                     )
                                 },
                                 onFocus = {
-                                    cancelLoadFocus()
+                                    cancelGridFocus()
                                     focusedRoomId = room.roomId
                                     logger.debug { "Focus on room ${room.roomId}" }
                                 }
@@ -580,9 +619,13 @@ fun LiveContent(
                     if (manualLoading || (canRetry && !loading)) {
                         item(key = "live_continue") {
                             Button(
-                                modifier = if (targetIndex == currentListSize) {
-                                    Modifier.focusRequester(gridItemFocusRequester)
-                                } else Modifier,
+                                modifier = Modifier
+                                    .onFocusChanged { if (it.isFocused) focusedRoomId = null }
+                                    .then(
+                                        if (targetIndex == currentListSize) {
+                                            Modifier.focusRequester(gridItemFocusRequester)
+                                        } else Modifier
+                                    ),
                                 onClick = ::loadMoreWithFocus
                             ) { androidx.tv.material3.Text(if (loading) "加载中…" else "继续加载") }
                         }
