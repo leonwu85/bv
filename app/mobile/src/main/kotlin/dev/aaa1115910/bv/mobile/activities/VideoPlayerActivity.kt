@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.mobile.activities
 
+import dev.aaa1115910.bv.player.autoplay.ugcPlaybackPage
 import dev.aaa1115910.biliapi.entity.reply.CommentAnchor
 import dev.aaa1115910.bv.util.putCommentAnchor
 import dev.aaa1115910.bv.util.commentAnchor
@@ -997,15 +998,14 @@ class VideoPlayerActivity : ComponentActivity() {
         } else {
             cid.takeIf { it != 0L } ?: detail.cid
         }
-        val targetPage = detail.pages.firstOrNull { it.cid == targetCid }
-            ?: detail.pages.firstOrNull()
-
-        applyUgcDetailMetadata(detail, targetPage?.cid ?: targetCid)
-        updateUgcSeasonVideoList(detail, targetPage?.cid ?: targetCid)
+        val targetPage = detail.ugcPlaybackPage(targetCid)
+        val selectedCid = targetPage?.cid ?: targetCid.takeIf { it > 0 } ?: error("没有可播放的分 P")
+        applyUgcDetailMetadata(detail, selectedCid)
+        if (detail.ugcSeason != null) videoDetailViewModel.updateVideoList(selectedCid)
 
         return InitialVodPlaybackTarget(
             aid = detail.aid,
-            cid = targetPage?.cid ?: targetCid,
+            cid = selectedCid,
             playedMs = if (
                 resumeHistory &&
                 settings.playerDefaultStartPosition == PlayerDefaultStartPosition.History &&
@@ -1075,18 +1075,6 @@ class VideoPlayerActivity : ComponentActivity() {
                 seasonId = seasonId,
                 subType = season?.subType ?: 0,
             )
-        }
-    }
-
-    private fun updateUgcSeasonVideoList(detail: VideoDetail, targetCid: Long) {
-        val ugcSeason = detail.ugcSeason ?: return
-        val sectionIndex = ugcSeason.sections.indexOfFirst { section ->
-            section.episodes.any { episode ->
-                episode.cid == targetCid || episode.pages.any { page -> page.cid == targetCid }
-            }
-        }
-        if (sectionIndex >= 0) {
-            videoDetailViewModel.updateUgcSeasonSectionVideoList(sectionIndex)
         }
     }
 

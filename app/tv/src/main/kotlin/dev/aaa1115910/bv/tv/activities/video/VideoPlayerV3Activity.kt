@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.tv.activities.video
 
+import dev.aaa1115910.bv.player.autoplay.ugcPlaybackPage
 import dev.aaa1115910.biliapi.entity.reply.CommentAnchor
 import dev.aaa1115910.bv.util.putCommentAnchor
 import dev.aaa1115910.bv.util.commentAnchor
@@ -438,23 +439,9 @@ class VideoPlayerV3Activity : TvComponentActivity() {
                     return@launch
                 }
 
-                val playPage = detail.pages.firstOrNull() ?: error("视频分P为空")
-                val cid = requestedCid?.takeIf { targetCid ->
-                    detail.pages.any { it.cid == targetCid }
-                } ?: playPage.cid
-                val currentPage = detail.pages.find { it.cid == cid } ?: playPage
-
-                val ugcSeason = detail.ugcSeason
-                if (ugcSeason != null) {
-                    val sectionIndex = ugcSeason.sections.indexOfFirst { section ->
-                        section.episodes.any { episode ->
-                            episode.cid == cid || episode.pages.any { page -> page.cid == cid }
-                        }
-                    }
-                    if (sectionIndex >= 0) {
-                        videoDetailViewModel.updateUgcSeasonSectionVideoList(sectionIndex)
-                    }
-                }
+                val currentPage = detail.ugcPlaybackPage(requestedCid ?: 0L) ?: error("没有可播放的分 P")
+                val cid = currentPage.cid
+                videoDetailViewModel.updateVideoList(cid)
 
                 startVodPlayback(
                     aid = detail.aid,

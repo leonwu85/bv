@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.tv.screens
 
+import dev.aaa1115910.bv.player.autoplay.ugcPlaybackPage
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -143,10 +144,6 @@ import dev.aaa1115910.bv.offline.offlineSeasonIndex
 import dev.aaa1115910.bv.offline.OfflineVideoCacheTarget
 import dev.aaa1115910.bv.offline.OfflineVideoCacheTaskState
 import dev.aaa1115910.bv.player.entity.Resolution
-import dev.aaa1115910.bv.player.entity.VideoListItem
-import dev.aaa1115910.bv.player.entity.VideoListPart
-import dev.aaa1115910.bv.player.entity.VideoListUgcEpisode
-import dev.aaa1115910.bv.player.entity.VideoListUgcEpisodeTitle
 import dev.aaa1115910.bv.repository.VideoInfoRepository
 import dev.aaa1115910.bv.tv.activities.search.SearchResultActivity
 import dev.aaa1115910.bv.tv.activities.user.OfflineCacheActivity
@@ -501,56 +498,37 @@ fun VideoInfoScreen(
         )
     }
 
-    val updateUgcSeasonSectionVideoList: (Int) -> Unit = { sectionIndex ->
-        val partVideoList = mutableListOf<VideoListItem>()
-        val sectionTitle =
-            videoDetailViewModel.videoDetail!!.ugcSeason!!.sections[sectionIndex]?.title ?: ""
-        videoDetailViewModel.videoDetail!!.ugcSeason!!.sections[sectionIndex].episodes.mapIndexed { epIndex, episode ->
-            if (episode.pages.size == 1) {
-                episode.pages.mapIndexed { pageInd, videoPage ->
-                    partVideoList.add(
-                        VideoListUgcEpisode(
-                            aid = episode.aid,
-                            cid = videoPage.cid,
-                            title = if (sectionTitle == "正片") episode.title else sectionTitle,
-                            partTitle = if (sectionTitle == "正片") "" else episode.title,
-                            index = epIndex,
-                            cover = episode.cover,
-                            duration = episode.duration,
-                            viewCount = episode.viewCount,
-                            danmakuCount = episode.danmakuCount,
-                        )
-                    )
-                }
-            } else {
-                partVideoList.add(
-                    VideoListUgcEpisodeTitle(
-                        title = episode.title,
-                        index = epIndex,
-                        cover = episode.cover,
-                        duration = episode.duration,
-                        viewCount = episode.viewCount,
-                        danmakuCount = episode.danmakuCount,
-                    )
-                )
-                episode.pages.mapIndexed { pageIndex, videoPage ->
-                    partVideoList.add(
-                        VideoListPart(
-                            aid = episode.aid,
-                            cid = videoPage.cid,
-                            title = episode.title,
-                            partTitle = videoPage.title,
-                            index = pageIndex,
-                            duration = videoPage.duration,
-                        )
-                    )
-                }
-            }
+    fun playDetailPage(requestedCid: Long, fromSeasonPage: Boolean = false) {
+        val detail = videoDetailViewModel.videoDetail ?: return
+        val page = detail.ugcPlaybackPage(requestedCid)
+        if (page == null) {
+            "没有可播放的分 P".toast(context)
+            return
         }
-        videoInfoRepository.videoList.clear()
-        videoInfoRepository.videoList.addAll(partVideoList)
+        if (!fromSeasonPage) videoDetailViewModel.updateVideoList(page.cid)
+        launchPlayerActivity(
+            context = context,
+            avid = detail.aid,
+            cid = page.cid,
+            title = detail.title,
+            partTitle = if (detail.pages.size > 1) page.title else "",
+            played = if (page.cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
+            fromSeason = fromSeasonPage,
+            isVerticalVideo = page.dimension.isVertical,
+            playerIconIdle = detail.playerIcon?.idle.orEmpty(),
+            playerIconMoving = detail.playerIcon?.moving.orEmpty(),
+            play = detail.stat.view,
+            danmaku = detail.stat.danmaku,
+            like = detail.stat.like,
+            coin = detail.stat.coin,
+            favorite = detail.stat.favorite,
+            upName = detail.author.name,
+            upId = detail.author.mid,
+            upFace = detail.author.face,
+            pubTime = detail.publishDate.formatPubTimeString(),
+            audioOnlyMode = audioOnlyMode
+        )
     }
-
 
     suspend fun addVideoLike(): Boolean {
         val configAid = videoDetailViewModel.videoDetail?.aid ?: 0L
@@ -583,7 +561,7 @@ fun VideoInfoScreen(
         if (intent.hasExtra("aid")) {
             val aid = intent.getLongExtra("aid", 170001)
             intentAid = aid
-            var cid = intent.getLongExtra("cid", 0)
+            val cid = intent.getLongExtra("cid", 0)
             intentCid = cid
             fromSeason = intent.getBooleanExtra("fromSeason", false)
             fromPlayer = intent.getBooleanExtra("fromPlayer", false)
@@ -629,42 +607,10 @@ fun VideoInfoScreen(
                     // 从播放器推荐视频打开时 fromPlayer=true 并显示loading。300m后 fromPlayer改成false，此后从播放器返回详情页，正常显示详情内容
                     //如果是从剧集跳转过来的或设置不显示视频详情，就直接播放 P1
                     if (fromSeason || !showUGCVideoInfo || fromPlayer) {
-                        val playPart = videoDetailViewModel.videoDetail!!.pages.first()
-                        cid = cid.takeIf { it > 0L } ?: playPart.cid
-
-                        if (videoDetailViewModel.videoDetail!!.ugcSeason !== null) {
-                            val sectionIndex =
-                                videoDetailViewModel.videoDetail!!.ugcSeason!!.sections
-                                    .indexOfFirst { section -> section.episodes.any { it.cid == cid || it.pages.any { it.cid == cid } } }
-                            updateUgcSeasonSectionVideoList(sectionIndex)
-                        }
-
-                        // 检查Activity是否已经finish，如果已关闭则不启动播放器
-                        if (!activity.isFinishing && !activity.isDestroyed) {
-                            launchPlayerActivity(
-                                context = context,
-                                avid = videoDetailViewModel.videoDetail!!.aid,
-                                cid = cid,
-                                title = videoDetailViewModel.videoDetail!!.title,
-                                partTitle = videoDetailViewModel.videoDetail!!.pages.find { it.cid == cid }!!.title,
-                                played = if (cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
-                                fromSeason = fromSeason,
-                                isVerticalVideo = videoDetailViewModel.videoDetail!!.pages.find { it.cid == cid }!!.dimension.isVertical,
-                                playerIconIdle = videoDetailViewModel.videoDetail!!.playerIcon?.idle
-                                    ?: "",
-                                playerIconMoving = videoDetailViewModel.videoDetail!!.playerIcon?.moving
-                                    ?: "",
-                                play = videoDetailViewModel.videoDetail!!.stat.view,
-                                danmaku = videoDetailViewModel.videoDetail!!.stat.danmaku,
-                                like = videoDetailViewModel.videoDetail!!.stat.like,
-                                coin = videoDetailViewModel.videoDetail!!.stat.coin,
-                                favorite = videoDetailViewModel.videoDetail!!.stat.favorite,
-                                upName = videoDetailViewModel.videoDetail!!.author.name,
-                                upId = videoDetailViewModel.videoDetail!!.author.mid,
-                                upFace = videoDetailViewModel.videoDetail!!.author.face,
-                                pubTime = videoDetailViewModel.videoDetail!!.publishDate.formatPubTimeString(),
-                                audioOnlyMode = audioOnlyMode
-                            )
+                        withContext(Dispatchers.Main) {
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                playDetailPage(cid, fromSeason)
+                            }
                         }
                         if (fromPlayer) {
                             // 清除一次性透传状态
@@ -1109,81 +1055,7 @@ fun VideoInfoScreen(
                                             lastPlayedTime = lastPlayedTime,
                                             isLogin = Prefs.isLogin,
                                             showChargeButton = showChargeButton,
-                                    onPlay = {
-                                                logger.fInfo { "Click play button" }
-                                                var title = ""
-                                                var partTitle = ""
-                                                //set video list
-                                                if (videoDetailViewModel.videoDetail?.ugcSeason != null) {
-                                                    // 合集
-                                                    if (videoDetailViewModel.videoDetail!!.ugcSeason!!.sections.size == 1) {
-                                                        // 只有一个分组
-                                                        updateUgcSeasonSectionVideoList(0)
-                                                    } else {
-                                                        // 多个组，找默认播放哪个组的
-                                                        val cid =
-                                                            videoDetailViewModel.videoDetail!!.pages.first().cid
-                                                        val sectionIndex =
-                                                            videoDetailViewModel.videoDetail!!.ugcSeason!!.sections
-                                                                .indexOfFirst { section -> section.episodes.any { it.cid == cid || it.pages.any { it.cid == cid } } }
-                                                        val section =
-                                                            videoDetailViewModel.videoDetail!!.ugcSeason!!.sections.getOrNull(
-                                                                sectionIndex
-                                                            )
-                                                        title =
-                                                            if (section?.title == "正片") section.episodes.find { it.cid == cid }!!.title else section?.title
-                                                                ?: ""
-                                                        partTitle =
-                                                            if (section?.title == "正片") "" else section?.episodes?.find { it.cid == cid }!!.title
-                                                        updateUgcSeasonSectionVideoList(sectionIndex)
-                                                    }
-                                                } else {
-                                                    // 分 p
-                                                    val partVideoList =
-                                                        videoDetailViewModel.videoDetail!!.pages.mapIndexed { index, videoPage ->
-                                                            VideoListPart(
-                                                                aid = videoDetailViewModel.videoDetail!!.aid,
-                                                                cid = videoPage.cid,
-                                                                title = videoDetailViewModel.videoDetail!!.title,
-                                                                partTitle = if (videoDetailViewModel.videoDetail!!.pages.size == 1) "" else videoPage.title,
-                                                                index = index,
-                                                                duration = videoPage.duration,
-                                                            )
-                                                        }
-                                                    videoInfoRepository.videoList.clear()
-                                                    videoInfoRepository.videoList.addAll(partVideoList)
-                                                }
-
-                                                val lastPlayedPage =
-                                                    videoDetailViewModel.videoDetail!!.pages.find { it.cid == lastPlayedCid }
-                                                val playPage = lastPlayedPage
-                                                    ?: videoDetailViewModel.videoDetail!!.pages.first()
-
-                                                launchPlayerActivity(
-                                                    context = context,
-                                                    avid = videoDetailViewModel.videoDetail!!.aid,
-                                                    cid = playPage.cid,
-                                                    title = if (title.isNotEmpty()) title else videoDetailViewModel.videoDetail!!.title,
-                                                    partTitle = if (partTitle.isNotEmpty()) partTitle else if (videoDetailViewModel.videoDetail!!.pages.size == 1) "" else playPage.title,
-                                                    played = if (playPage.cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
-                                                    fromSeason = false,
-                                                    isVerticalVideo = videoDetailViewModel.videoDetail!!.pages.first().dimension.isVertical,
-                                                    playerIconIdle = videoDetailViewModel.videoDetail!!.playerIcon?.idle
-                                                        ?: "",
-                                                    playerIconMoving = videoDetailViewModel.videoDetail!!.playerIcon?.moving
-                                                        ?: "",
-                                                    play = videoDetailViewModel.videoDetail!!.stat.view,
-                                                    danmaku = videoDetailViewModel.videoDetail!!.stat.danmaku,
-                                                    like = videoDetailViewModel.videoDetail!!.stat.like,
-                                                    coin = videoDetailViewModel.videoDetail!!.stat.coin,
-                                                    favorite = videoDetailViewModel.videoDetail!!.stat.favorite,
-                                                    upName = videoDetailViewModel.videoDetail!!.author.name,
-                                                    upId = videoDetailViewModel.videoDetail!!.author.mid,
-                                                    upFace = videoDetailViewModel.videoDetail!!.author.face,
-                                                    pubTime = videoDetailViewModel.videoDetail!!.publishDate.formatPubTimeString(),
-                                                    audioOnlyMode = audioOnlyMode
-                                                )
-                                            },
+                                            onPlay = { playDetailPage(lastPlayedCid) },
                                             onCharge = { showChargingQrDialog = true },
                                     isLike = liked,
                                             onAddLike = {
@@ -1297,40 +1169,7 @@ fun VideoInfoScreen(
                                     lastPlayedTime = lastPlayedTime,
                                     enablePartListDialog =
                                         (videoDetailViewModel.videoDetail?.pages?.size ?: 0) > 5,
-                                    onClick = { cid ->
-                                        logger.fInfo { "Click video part: [av:${videoDetailViewModel.videoDetail?.aid}, bv:${videoDetailViewModel.videoDetail?.bvid}, cid:$cid]" }
-                                        val videoDetail = videoDetailViewModel.videoDetail
-                                        if (videoDetail == null) {
-                                            logger.fWarn { "Skip video part click because video detail is missing: cid=$cid" }
-                                        } else {
-                                            val selectedPage = videoDetail.pages.find { it.cid == cid }
-                                            val fallbackPage = videoDetail.pages.firstOrNull()
-                                            launchPlayerActivity(
-                                                context = context,
-                                                avid = videoDetail.aid,
-                                                cid = cid,
-                                                title = videoDetail.title,
-                                                partTitle = selectedPage?.title.orEmpty(),
-                                                played = if (cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
-                                                fromSeason = false,
-                                                isVerticalVideo = selectedPage?.dimension?.isVertical
-                                                    ?: fallbackPage?.dimension?.isVertical
-                                                    ?: false,
-                                                playerIconIdle = videoDetail.playerIcon?.idle ?: "",
-                                                playerIconMoving = videoDetail.playerIcon?.moving ?: "",
-                                                play = videoDetail.stat.view,
-                                                danmaku = videoDetail.stat.danmaku,
-                                                like = videoDetail.stat.like,
-                                                coin = videoDetail.stat.coin,
-                                                favorite = videoDetail.stat.favorite,
-                                                upName = videoDetail.author.name,
-                                                upId = videoDetail.author.mid,
-                                                upFace = videoDetail.author.face,
-                                                pubTime = videoDetail.publishDate.formatPubTimeString(),
-                                                audioOnlyMode = audioOnlyMode
-                                            )
-                                        }
-                                    }
+                                    onClick = { cid -> playDetailPage(cid) }
                                 )
                             }
                         } else {
@@ -1344,18 +1183,17 @@ fun VideoInfoScreen(
                                     enableUgcListDialog = section.episodes.size > 5,
                                     onClickEp = { aid, cid ->
                                         logger.fInfo { "Click ugc season episode: [av:${videoDetailViewModel.videoDetail?.aid}, bv:${videoDetailViewModel.videoDetail?.bvid}, cid:$cid]" }
-                                        updateUgcSeasonSectionVideoList(index)
+                                        videoDetailViewModel.updateUgcSeasonSectionVideoList(index)
                                         val videoDetail = videoDetailViewModel.videoDetail
                                         val sectionTitle =
                                             videoDetail?.ugcSeason?.sections?.getOrNull(index)?.title
-                                        val episode = section.episodes.find { it.cid == cid }
+                                        val episode = section.episodes.find { it.aid == aid && it.cid == cid }
                                         if (videoDetail == null || episode == null) {
                                             logger.fWarn {
                                                 "Skip ugc season episode click because detail or episode is missing: cid=$cid, sectionIndex=$index"
                                             }
                                         } else {
-                                            val firstPage = episode.pages.firstOrNull()
-                                            val fallbackPage = videoDetail.pages.firstOrNull()
+                                            val firstPage = episode.pages.firstOrNull { it.cid == cid }
                                             launchPlayerActivity(
                                                 context = context,
                                                 avid = aid,
@@ -1372,7 +1210,7 @@ fun VideoInfoScreen(
                                                 },
                                                 played = if (cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
                                                 fromSeason = false,
-                                                isVerticalVideo = fallbackPage?.dimension?.isVertical ?: false,
+                                                isVerticalVideo = firstPage?.dimension?.isVertical ?: false,
                                                 playerIconIdle = videoDetail.playerIcon?.idle ?: "",
                                                 playerIconMoving = videoDetail.playerIcon?.moving ?: "",
                                                 play = videoDetail.stat.view,
@@ -1399,8 +1237,7 @@ fun VideoInfoScreen(
                                             }
                                         } else {
                                             val episodePage = episode.pages.find { it.cid == cid }
-                                            val selectedPage = videoDetail.pages.find { it.cid == cid }
-                                            val fallbackPage = videoDetail.pages.firstOrNull()
+                                            videoDetailViewModel.updateUgcSeasonSectionVideoList(index)
                                             launchPlayerActivity(
                                                 context = context,
                                                 avid = episode.aid,
@@ -1409,9 +1246,7 @@ fun VideoInfoScreen(
                                                 partTitle = episodePage?.title.orEmpty(),
                                                 played = if (cid == lastPlayedCid) lastPlayedTime * 1000 else 0,
                                                 fromSeason = false,
-                                                isVerticalVideo = selectedPage?.dimension?.isVertical
-                                                    ?: fallbackPage?.dimension?.isVertical
-                                                    ?: false,
+                                                isVerticalVideo = episodePage?.dimension?.isVertical ?: false,
                                                 playerIconIdle = videoDetail.playerIcon?.idle ?: "",
                                                 playerIconMoving = videoDetail.playerIcon?.moving ?: "",
                                                 play = videoDetail.stat.view,
@@ -2900,16 +2735,9 @@ fun VideoUgcSeasonRow(
     var showUgcListDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val initialFocusIndex = remember(lastPlayedCid, intentAid, episodes) {
-        when {
-            lastPlayedCid != 0L -> {
-                episodes.indexOfFirst {
-                    it.cid == lastPlayedCid || it.pages.any { page -> page.cid == lastPlayedCid }
-                }
-            }
-
-            intentAid != 0L -> episodes.indexOfFirst { it.aid == intentAid }
-            else -> -1
-        }.takeIf { it >= 0 } ?: 0
+        episodes.indexOfFirst { ep ->
+            ep.cid == lastPlayedCid || ep.pages.any { it.cid == lastPlayedCid }
+        }.takeIf { it >= 0 } ?: episodes.indexOfFirst { it.aid == intentAid }.coerceAtLeast(0)
     }
     val titleColor = if (hasFocus) {
         MaterialTheme.colorScheme.onSurface
@@ -2931,19 +2759,7 @@ fun VideoUgcSeasonRow(
     LaunchedEffect(lastPlayedCid, intentAid, episodes) {
         if (episodes.isEmpty()) return@LaunchedEffect
 
-        val index = if (lastPlayedCid != 0L) {
-            // 优先使用历史记录
-            episodes.indexOfFirst { it.cid == lastPlayedCid || it.pages.any { page -> page.cid == lastPlayedCid } }
-        } else if (intentAid != 0L) {
-            // 没有历史记录时，滚动到与 intentAid 相同的视频
-            episodes.indexOfFirst { it.aid == intentAid }
-        } else {
-            -1
-        }
-
-        if (index > 0) {
-            listState.scrollToItemIfAvailable(index)
-        }
+        if (initialFocusIndex > 0) listState.scrollToItemIfAvailable(initialFocusIndex)
     }
 
     Column(

@@ -117,7 +117,9 @@ fun VideoPlayerPages(
     )
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
 
-    var currentSection by remember { mutableStateOf<Section?>(null) }
+    val currentSection = remember(currentCid, ugcSeason) {
+        ugcSeason?.sections?.find { section -> section.episodes.any { it.matchesCurrentCid(currentCid) } }
+    }
     val pgcEpisodeGroups = remember(pgcEpisodes, pgcSections) {
         buildPgcEpisodeGroups(
             episodes = pgcEpisodes,
@@ -128,16 +130,6 @@ fun VideoPlayerPages(
         pgcEpisodeGroups.firstOrNull { group ->
             group.episodes.any { it.matchesCurrentCid(currentCid) }
         } ?: pgcEpisodeGroups.firstOrNull()
-    }
-
-    LaunchedEffect(currentCid, ugcSeason) {
-        if (ugcSeason != null) {
-            currentSection = ugcSeason.sections.find {
-                it.episodes.any { episode ->
-                    episode.cid == currentCid || episode.pages.any { page -> page.cid == currentCid }
-                }
-            } ?: ugcSeason.sections.firstOrNull()
-        }
     }
 
     Column(
@@ -162,27 +154,15 @@ fun VideoPlayerPages(
                 onClickNode = onClickInteractiveNode,
                 currentCid = currentCid
             )
-        } else if (ugcSeason != null) {
-            // TODO ugc
-            if (currentSection != null) {
-                //VideoPlayerUgcSectionsFilter(
-                //    sections = ugcSeason.sections,
-                //    currentSection = currentSection!!,
-                //    onSectionChange = { currentSection = it }
-                //)
-                VideoPlayerEpisodesRow(
-                    //title = currentSection!!.title,
-                    episodes = currentSection!!.episodes,
-                    onClickMore = { openBottomSheet = !openBottomSheet },
-                    onClickEpisode = { episode ->
-                        onClickEpisode(ugcSeason.sections.indexOf(currentSection), episode)
-                    },
-                    onClickPage = { episode, page ->
-                        onClickEpisodePage(ugcSeason.sections.indexOf(currentSection), episode, page)
-                    },
-                    currentCid = currentCid
-                )
-            }
+        } else if (ugcSeason != null && currentSection != null) {
+            val sectionIndex = ugcSeason.sections.indexOf(currentSection)
+            VideoPlayerEpisodesRow(
+                episodes = currentSection.episodes,
+                onClickMore = { openBottomSheet = !openBottomSheet },
+                onClickEpisode = { episode -> onClickEpisode(sectionIndex, episode) },
+                onClickPage = { episode, page -> onClickEpisodePage(sectionIndex, episode, page) },
+                currentCid = currentCid
+            )
         } else if (pages.size > 1) {
             VideoPlayerPagesRow(
                 //title = "视频分 P",
@@ -205,7 +185,7 @@ fun VideoPlayerPages(
                 currentCid = currentCid,
                 interactiveNodes = interactiveNodes,
                 pages = pages,
-                ugcSeason = ugcSeason,
+                ugcSeason = ugcSeason.takeIf { currentSection != null },
                 pgcEpisodes = pgcEpisodes,
                 pgcSections = pgcSections,
                 onClickInteractiveNode = onClickInteractiveNode,
@@ -571,7 +551,7 @@ private fun VideoPlayerPartSheetContent(
     onClickEpisode: (sectionIndex: Int, episode: Episode) -> Unit,
     onClickEpisodePage: (sectionIndex: Int, episode: Episode, page: VideoPage) -> Unit
 ) {
-    var currentSection by remember { mutableStateOf(ugcSeason?.sections?.first()) }
+    var currentSection by remember(ugcSeason) { mutableStateOf(ugcSeason?.sections?.firstOrNull()) }
     var selectedPgcGroupIndex by rememberSaveable { mutableStateOf(0) }
     val interactiveListState = rememberLazyListState()
     val pgcEpisodeListState = rememberLazyListState()

@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.viewmodel
 
+import dev.aaa1115910.bv.player.autoplay.withPlayableUgcPages
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
@@ -4708,11 +4709,12 @@ class VideoPlayerV3ViewModel(
             is AutoPlayCandidate.PlaylistItem -> return null
         }
 
-        if (detail.redirectToEp || detail.isInteractive || detail.pages.isEmpty()) return null
+        if (detail.redirectToEp || detail.isInteractive) return null
+        val playableDetail = detail.withPlayableUgcPages()
 
         val targetCid = when (candidate) {
             is AutoPlayCandidate.CrossVideoPart -> candidate.item.cid ?: return null
-            is AutoPlayCandidate.RelatedVideo -> detail.pages.first().cid
+            is AutoPlayCandidate.RelatedVideo -> playableDetail.pages.firstOrNull()?.cid ?: return null
             is AutoPlayCandidate.PlaylistItem -> return null
         }
         val preferredPartTitle = when (candidate) {
@@ -4721,7 +4723,7 @@ class VideoPlayerV3ViewModel(
             is AutoPlayCandidate.PlaylistItem -> return null
         }
 
-        return detail.toPreparedAutoPlayTransitionContext(
+        return playableDetail.toPreparedAutoPlayTransitionContext(
             targetCid = targetCid,
             preferredPartTitle = preferredPartTitle,
         )

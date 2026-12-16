@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.player.autoplay
 
+import dev.aaa1115910.biliapi.entity.video.Dimension
+import dev.aaa1115910.biliapi.entity.video.VideoPage
 import dev.aaa1115910.biliapi.entity.video.VideoDetail
 import dev.aaa1115910.bv.entity.carddata.VideoCardData
 import dev.aaa1115910.bv.player.entity.VideoListInteractiveNode
@@ -40,6 +42,37 @@ internal fun VideoDetail.toInteractivePlaybackContextOrNull(): InteractivePlayba
     )
 }
 
+/** Normalize incomplete season data once, before the detail panel and queue diverge. */
+internal fun VideoDetail.withPlayableUgcPages(): VideoDetail {
+    if (isInteractive || interactiveNodes.isNotEmpty() || redirectToEp) return this
+    val parts = pages.filter { it.cid > 0 }.distinctBy { it.cid }
+    val sections = ugcSeason?.sections.orEmpty().mapNotNull { section ->
+        val episodes = section.episodes.mapNotNull episodeLoop@{ episode ->
+            if (episode.aid <= 0) return@episodeLoop null
+            val episodePages = episode.pages.filter { it.cid > 0 }.distinctBy { it.cid }
+                .ifEmpty { if (episode.aid == aid) parts else emptyList() }
+                .ifEmpty {
+                    if (episode.cid <= 0) return@episodeLoop null
+                    listOf(VideoPage(episode.cid, 1, episode.title, episode.duration,
+                        episode.dimension ?: Dimension(0, 0)))
+                }
+            val firstCid = episode.cid.takeIf { id -> episodePages.any { it.cid == id } }
+                ?: episodePages.first().cid
+            episode.copy(cid = firstCid, pages = episodePages)
+        }
+        if (episodes.isEmpty()) null else section.copy(episodes = episodes)
+    }
+    val ownPages = sections.flatMap { it.episodes }.filter { it.aid == aid }.flatMap { it.pages }
+    val playable = parts.ifEmpty { ownPages.distinctBy { it.cid } }.ifEmpty {
+        if (cid > 0) listOf(VideoPage(cid, 1, title, 0, Dimension(0, 0))) else emptyList()
+    }
+    val season = ugcSeason?.takeIf { ownPages.any { page -> playable.any { it.cid == page.cid } } }
+    return copy(pages = playable, ugcSeason = season?.copy(sections = sections))
+}
+
+fun VideoDetail.ugcPlaybackPage(requestedCid: Long): VideoPage? =
+    pages.firstOrNull { it.cid > 0 && it.cid == requestedCid } ?: pages.firstOrNull { it.cid > 0 }
+
 internal fun VideoDetail.toVideoListForTargetCid(targetCid: Long = cid): List<VideoListItem> {
     if (interactiveNodes.isNotEmpty()) {
         return interactiveNodes.mapIndexed { index, node ->
@@ -57,16 +90,13 @@ internal fun VideoDetail.toVideoListForTargetCid(targetCid: Long = cid): List<Vi
         }
     }
 
-    val currentSeason = ugcSeason
-    if (currentSeason != null) {
-        val sectionIndex = currentSeason.sections.indexOfFirst { section ->
-            section.episodes.any { episode ->
-                episode.cid == targetCid || episode.pages.any { page -> page.cid == targetCid }
-            }
-        }.takeIf { it >= 0 } ?: 0
-
-        return buildUgcSeasonVideoList(sectionIndex)
-    }
+    val target = ugcPlaybackPage(targetCid) ?: return emptyList()
+    val sectionIndex = ugcSeason?.sections?.indexOfFirst { section ->
+        section.episodes.any { episode ->
+            episode.aid == aid && episode.pages.any { it.cid == target.cid }
+        }
+    } ?: -1
+    if (sectionIndex >= 0) return buildUgcSeasonVideoList(sectionIndex)
 
     return pages.mapIndexed { index, videoPage ->
         VideoListPart(
@@ -84,7 +114,7 @@ internal fun VideoDetail.toPreparedAutoPlayTransitionContext(
     targetCid: Long,
     preferredPartTitle: String? = null,
 ): PreparedAutoPlayTransitionContext? {
-    val targetPage = pages.find { it.cid == targetCid } ?: pages.firstOrNull() ?: return null
+    val targetPage = ugcPlaybackPage(targetCid) ?: return null
 
     return PreparedAutoPlayTransitionContext(
         aid = aid,
@@ -112,11 +142,12 @@ internal fun VideoDetail.toPreparedAutoPlayTransitionContext(
     )
 }
 
-private fun VideoDetail.buildUgcSeasonVideoList(sectionIndex: Int): List<VideoListItem> {
-    val currentSeason = ugcSeason ?: return emptyList()
+internal fun VideoDetail.buildUgcSeasonVideoList(sectionIndex: Int): List<VideoListItem> {
+    val section = ugcSeason?.sections?.getOrNull(sectionIndex) ?: return emptyList()
     val result = mutableListOf<VideoListItem>()
 
-    currentSeason.sections[sectionIndex].episodes.forEachIndexed { episodeIndex, episode ->
+    section.episodes.forEachIndexed { episodeIndex, episode ->
+        if (episode.pages.isEmpty()) return@forEachIndexed
         if (episode.pages.size == 1) {
             episode.pages.forEach { page ->
                 result.add(

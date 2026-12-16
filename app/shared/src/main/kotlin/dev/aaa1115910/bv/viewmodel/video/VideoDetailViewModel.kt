@@ -1,5 +1,7 @@
 package dev.aaa1115910.bv.viewmodel.video
 
+import dev.aaa1115910.bv.player.autoplay.buildUgcSeasonVideoList
+import dev.aaa1115910.bv.player.autoplay.withPlayableUgcPages
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -25,11 +27,7 @@ import dev.aaa1115910.bv.player.autoplay.toInteractivePlaybackContextOrNull
 import dev.aaa1115910.bv.player.autoplay.toRelatedVideoCardDataList
 import dev.aaa1115910.bv.player.autoplay.toVideoListForTargetCid
 import dev.aaa1115910.bv.entity.carddata.VideoCardData
-import dev.aaa1115910.bv.player.entity.VideoListItem
-import dev.aaa1115910.bv.player.entity.VideoListInteractiveNode
-import dev.aaa1115910.bv.player.entity.VideoListPart
 import dev.aaa1115910.bv.player.entity.VideoListUgcEpisode
-import dev.aaa1115910.bv.player.entity.VideoListUgcEpisodeTitle
 import dev.aaa1115910.bv.offline.OfflineVideoCacheEntry
 import dev.aaa1115910.bv.repository.LocalUserBlockRepository
 import dev.aaa1115910.bv.repository.observeList
@@ -121,7 +119,7 @@ class VideoDetailViewModel(
                     aid = aid,
                     preferApiType = DETAIL_API_TYPE,
                     withUserActions = withUserActions
-                )
+                ).let { if (fromPgcSeason) it else it.withPlayableUgcPages() }
             }
             loadedVideoDetail = videoDetailData
             withContext(Dispatchers.Main.immediate) {
@@ -131,7 +129,7 @@ class VideoDetailViewModel(
                 upRelationLoading = Prefs.isLogin &&
                         videoDetailData.author.mid > 0L &&
                         videoDetailData.author.mid != Prefs.uid
-                if (!fromPgcSeason) updateVideoList(aid)
+                if (!fromPgcSeason) updateVideoList(videoDetailData.cid)
             }
         }.onFailure {
             withContext(Dispatchers.Main.immediate) {
@@ -233,11 +231,11 @@ class VideoDetailViewModel(
         videoInfoRepository.interactivePlaybackContext = videoDetail?.toInteractivePlaybackContextOrNull()
     }
 
-    private fun updateVideoList(aid: Long) {
+    fun updateVideoList(targetCid: Long) {
         syncInteractivePlaybackContext()
         val detail = videoDetail ?: return
         videoInfoRepository.videoList.clear()
-        videoInfoRepository.videoList.addAll(detail.toVideoListForTargetCid(detail.cid))
+        videoInfoRepository.videoList.addAll(detail.toVideoListForTargetCid(targetCid))
     }
 
     private fun OfflineVideoCacheEntry.toOfflineVideoDetail(entries: List<OfflineVideoCacheEntry>): VideoDetail {
@@ -299,49 +297,8 @@ class VideoDetailViewModel(
     }
 
     fun updateUgcSeasonSectionVideoList(sectionIndex: Int) {
-        val partVideoList = mutableListOf<VideoListItem>()
-        videoDetail!!.ugcSeason!!.sections[sectionIndex].episodes.mapIndexed { epIndex, episode ->
-            if (episode.pages.size == 1) {
-                episode.pages.mapIndexed { pageInd, videoPage ->
-                    partVideoList.add(
-                        VideoListUgcEpisode(
-                            aid = episode.aid,
-                            cid = videoPage.cid,
-                            title = episode.title,
-                            partTitle = "",
-                            index = epIndex,
-                            cover = episode.cover,
-                            duration = videoPage.duration,
-                            viewCount = episode.viewCount,
-                            danmakuCount = episode.danmakuCount,
-                        )
-                    )
-                }
-            } else {
-                partVideoList.add(
-                    VideoListUgcEpisodeTitle(
-                        title = episode.title,
-                        index = epIndex,
-                        cover = episode.cover,
-                        duration = episode.duration,
-                        viewCount = episode.viewCount,
-                        danmakuCount = episode.danmakuCount,
-                    )
-                )
-                episode.pages.mapIndexed { pageIndex, videoPage ->
-                    partVideoList.add(
-                        VideoListPart(
-                            aid = episode.aid,
-                            cid = videoPage.cid,
-                            title = episode.title,
-                            partTitle = videoPage.title,
-                            index = pageIndex,
-                            duration = videoPage.duration,
-                        )
-                    )
-                }
-            }
-        }
+        val partVideoList = videoDetail?.buildUgcSeasonVideoList(sectionIndex).orEmpty()
+        if (partVideoList.isEmpty()) return
         videoInfoRepository.videoList.clear()
         videoInfoRepository.videoList.addAll(partVideoList)
     }
