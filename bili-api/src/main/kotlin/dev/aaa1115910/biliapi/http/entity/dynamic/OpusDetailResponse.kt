@@ -150,7 +150,15 @@ data class OpusTextNode(
     val type: String? = null,
     val word: OpusWord? = null,
     val rich: OpusRich? = null,
-    val emote: OpusEmote? = null
+    val emote: OpusEmote? = null,
+    val link: OpusLink? = null
+)
+
+@Serializable
+data class OpusLink(
+    @SerialName("show_text") val showText: String? = null,
+    val link: String? = null,
+    val style: OpusStyle? = null
 )
 
 @Serializable
@@ -159,13 +167,18 @@ data class OpusWord(
     @SerialName("font_size")
     @Serializable(with = OpusDimensionSerializer::class)
     val fontSize: Int? = null,
-    val style: OpusStyle? = null
+    val style: OpusStyle? = null,
+    @SerialName("font_level") val fontLevel: String? = null,
+    val color: JsonElement? = null,
+    @SerialName("dark_color") val darkColor: JsonElement? = null
 )
 
 @Serializable
 data class OpusStyle(
     val bold: Boolean? = null,
-    val italic: Boolean? = null
+    val italic: Boolean? = null,
+    val strikethrough: Boolean? = null,
+    @SerialName("font_level") val fontLevel: String? = null
 )
 
 @Serializable
@@ -206,7 +219,8 @@ data class OpusPic(
     @Serializable(with = OpusSizeSerializer::class)
     val size: Double? = null,
     @SerialName("live_url")
-    val liveUrl: String? = null
+    val liveUrl: String? = null,
+    val comment: String? = null
 )
 
 // ============== 分割线 ==============

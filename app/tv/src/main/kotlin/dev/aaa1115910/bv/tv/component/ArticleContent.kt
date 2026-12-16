@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.tv.component
 
+import dev.aaa1115910.bv.component.ArticleText
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,21 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.aaa1115910.biliapi.entity.user.ArticlePicture
 import dev.aaa1115910.biliapi.entity.user.ArticleParagraph
-import dev.aaa1115910.biliapi.entity.user.ArticleTextNode
-import dev.aaa1115910.biliapi.entity.user.TextNodeType
 
 /**
  * 专栏内容渲染组件
@@ -67,10 +57,7 @@ fun ArticleContent(
                     )
                 }
                 is ArticleParagraph.TextParagraph -> {
-                    TextParagraphContent(
-                        paragraph = paragraph,
-                        linkColor = linkColor
-                    )
+                    ArticleText(paragraph.nodes, tv = true, onOpen = open)
                 }
                 is ArticleParagraph.PicturesParagraph -> {
                     PicturesParagraphContent(paragraph = paragraph)
@@ -81,26 +68,6 @@ fun ArticleContent(
             }
         }
     }
-}
-
-/**
- * 文本段落渲染
- */
-@Composable
-private fun TextParagraphContent(
-    paragraph: ArticleParagraph.TextParagraph,
-    linkColor: Color
-) {
-    if (paragraph.nodes.isEmpty()) return
-
-    val annotatedText = buildAnnotatedStringFromNodes(paragraph.nodes, linkColor)
-    Text(
-        text = annotatedText,
-        style = MaterialTheme.typography.bodyLarge,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        modifier = Modifier.fillMaxWidth()
-    )
 }
 
 /**
@@ -116,6 +83,7 @@ private fun PicturesParagraphContent(
         paragraph.pictures.forEach { picture ->
             if (picture.url.isNotBlank()) {
                 ArticlePictureContent(picture = picture)
+                picture.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
@@ -169,43 +137,4 @@ private fun ArticlePictureContent(
         alignment = if (isLongImage) Alignment.TopCenter else Alignment.Center,
         shape = RoundedCornerShape(8.dp)
     )
-}
-
-/**
- * 将文本节点列表转换为 AnnotatedString
- */
-private fun buildAnnotatedStringFromNodes(
-    nodes: List<ArticleTextNode>,
-    linkColor: Color
-): AnnotatedString {
-    return buildAnnotatedString {
-        nodes.forEach { node ->
-            when (node.type) {
-                TextNodeType.Plain -> {
-                    withStyle(
-                        style = SpanStyle(
-                            fontWeight = if (node.isBold) FontWeight.Bold else FontWeight.Normal,
-                            fontStyle = if (node.isItalic) FontStyle.Italic else FontStyle.Normal
-                        )
-                    ) {
-                        append(node.text)
-                    }
-                }
-                TextNodeType.Link -> {
-                    withStyle(
-                        style = SpanStyle(
-                            color = linkColor,
-                            textDecoration = TextDecoration.Underline
-                        )
-                    ) {
-                        append(node.text)
-                    }
-                }
-                TextNodeType.Emoji -> {
-                    // 表情图片目前用文字替代，后续可以改为显示图片
-                    append(node.text)
-                }
-            }
-        }
-    }
 }

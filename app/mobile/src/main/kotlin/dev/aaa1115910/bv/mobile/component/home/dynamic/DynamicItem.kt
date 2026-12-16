@@ -1,5 +1,6 @@
 package dev.aaa1115910.bv.mobile.component.home.dynamic
 
+import dev.aaa1115910.bv.component.ArticleText
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -1752,10 +1753,7 @@ private fun ArticleParagraphContent(
                         }
                     }
                     is ArticleParagraph.TextParagraph -> {
-                        Text(
-                            text = paragraph.nodes.joinToString("") { it.text },
-                            style = MaterialTheme.typography.bodyLarge
-                        )
+                        ArticleText(paragraph.nodes, tv = false, onOpen = open)
                     }
 
                     is ArticleParagraph.PicturesParagraph -> {
@@ -1771,6 +1769,12 @@ private fun ArticleParagraphContent(
                             previewerState = previewerState,
                             onShowPreviewer = onShowPreviewer
                         )
+                        paragraph.pictures.forEachIndexed { index, picture ->
+                            picture.caption?.let { caption ->
+                                val label = if (paragraph.pictures.size > 1) "图 ${index + 1}  $caption" else caption
+                                Text(label, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
 
                     is ArticleParagraph.LineParagraph -> {

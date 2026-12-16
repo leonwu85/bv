@@ -1542,7 +1542,11 @@ data class ArticleTextNode(
     val emojiUrl: String? = null,
     val linkUrl: String? = null,
     val isBold: Boolean = false,
-    val isItalic: Boolean = false
+    val isItalic: Boolean = false,
+    val isStrikethrough: Boolean = false,
+    val fontSize: Int? = null,
+    val color: Int? = null,
+    val darkColor: Int? = null
 )
 
 /**
@@ -1551,5 +1555,6 @@ data class ArticleTextNode(
 data class ArticlePicture(
     val url: String,
     val width: Int,
-    val height: Int
+    val height: Int,
+    val caption: String? = null
 )
