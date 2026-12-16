@@ -147,11 +147,7 @@ data class PlayData(
             val audios = playUrlData.dash?.audio
             val dolbyItem = playUrlData.dash?.dolby?.audio?.firstOrNull()
             val flacItem = playUrlData.dash?.flac?.audio
-            val codec = playUrlData.supportFormats
-                .mapNotNull { format ->
-                    format.codecs?.takeIf { it.isNotEmpty() }?.let { format.quality to it }
-                }
-                .toMap()
+            val codec = playUrlData.supportFormats.codecMap()
             val needPay = playUrlData.isPreview == 1
             val timeLength = playUrlData.timeLength
                 .takeIf { it > 0 }
@@ -236,9 +232,7 @@ data class PlayData(
             val audios = playUrlData.dash?.audio
             val dolbyItem = playUrlData.dash?.dolby?.audio?.firstOrNull()
             val flacItem = playUrlData.dash?.flac?.audio
-            val codec = playUrlData.supportFormats.associate {
-                it.quality to it.codecs!!
-            }
+            val codec = playUrlData.supportFormats.codecMap()
             val needPay = playUrlData.isPreview == 1
 
             val dashVideos = videos.map {
@@ -319,9 +313,7 @@ data class PlayData(
             val audios = playUrlData.dash?.audio
             val dolbyItem = playUrlData.dash?.dolby?.audio?.firstOrNull()
             val flacItem = playUrlData.dash?.flac?.audio
-            val codec = playUrlData.supportFormats.associate {
-                it.quality to it.codecs!!
-            }
+            val codec = playUrlData.supportFormats.codecMap()
             val needPay = playUrlData.isPreview == 1
 
             val dashVideos = videos.map {
@@ -397,6 +389,10 @@ data class PlayData(
             )
         }
 
+        private fun List<SupportFormat>.codecMap() = mapNotNull { format ->
+            format.codecs?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let { format.quality to it }
+        }.toMap()
+
         private fun progressiveVideos(
             durl: List<Durl>,
             quality: Int,
@@ -435,16 +431,17 @@ data class PlayData(
         }
     }
 
-    fun playableAudioCount(): Int =
-        dashAudios.size + listOfNotNull(dolby, flac).size
+    fun playableVideoTracks(): List<DashVideo> =
+        dashVideos.filter { it.baseUrl.isNotBlank() && it.quality > 0 }
 
-    fun hasMuxedVideo(): Boolean =
-        dashVideos.any { it.isMuxed }
+    fun playableAudioCount(): Int =
+        (dashAudios + listOfNotNull(dolby, flac)).count { it.baseUrl.isNotBlank() }
+
+    fun hasMuxedVideo(): Boolean = playableVideoTracks().any { it.isMuxed }
 
     // 接口可能只返回视频或音频轨道，两者都可独立播放。
     fun hasPlayableVodStreams(): Boolean =
-        dashVideos.any { it.baseUrl.isNotBlank() } ||
-            (dashAudios + listOfNotNull(dolby, flac)).any { it.baseUrl.isNotBlank() }
+        playableVideoTracks().isNotEmpty() || playableAudioCount() > 0
 
     operator fun plus(other: PlayData): PlayData {
         return PlayData(

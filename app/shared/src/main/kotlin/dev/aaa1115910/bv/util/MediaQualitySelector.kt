@@ -25,5 +25,5 @@ fun PlayData.playableAudioTracks(): List<DashAudio> =
 fun PlayData.selectAudioTrack(preferred: Audio): DashAudio? {
     val tracks = playableAudioTracks()
     val quality = MediaQualitySelector.audio(tracks.mapNotNull { Audio.fromCode(it.codecId) }, preferred)
-    return tracks.firstOrNull { it.codecId == quality?.code }
+    return tracks.firstOrNull { it.codecId == quality?.code } ?: tracks.firstOrNull()
 }

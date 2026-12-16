@@ -1712,7 +1712,7 @@ class VideoPlayerV3ViewModel(
                 qn = Resolution.R8K.code,
                 tryLook1080P = settings.tryLook1080P,
             ).requireOfflineCacheStreams("WBI")
-                .dashVideos
+                .playableVideoTracks()
                 .mapNotNull { video -> Resolution.fromCode(video.quality) }
                 .distinct()
                 .sortedByDescending { it.code }
@@ -2052,7 +2052,7 @@ class VideoPlayerV3ViewModel(
 
             //读取清晰度
             val resolutionList = mutableListOf<Resolution>()
-            playData.dashVideos.filter { it.baseUrl.isNotBlank() }.forEach {
+            playData.playableVideoTracks().forEach {
                 Resolution.fromCode(it.quality)?.let { resolution ->
                     if (!resolutionList.contains(resolution)) resolutionList.add(resolution)
                 }
@@ -2072,8 +2072,8 @@ class VideoPlayerV3ViewModel(
 
             logger.fInfo { "Video available resolution: $resolutionList" }
             availableQuality.swapListWithMainContext(resolutionList)
-            if (resolutionList.isEmpty() && playData.dashVideos.isNotEmpty()) {
-                throw PlayDataUnavailableException("接口未返回可播放视频流")
+            if (!playData.hasPlayableVodStreams()) {
+                throw PlayDataUnavailableException("接口未返回可播放音视频流")
             }
 
             ensureVodPlaybackSessionActive(playbackSessionToken)
@@ -2599,7 +2599,7 @@ class VideoPlayerV3ViewModel(
 
     private fun PlayData.requireOfflineCacheStreams(source: String): PlayData {
         val audioCount = playableAudioCount()
-        if (dashVideos.isEmpty() || audioCount == 0) {
+        if (playableVideoTracks().isEmpty() || audioCount == 0) {
             throw IllegalStateException(
                 "$source 未返回可缓存音视频流：video=${dashVideos.size}, audio=$audioCount, qualities=${dashVideos.map { it.quality }.distinct()}"
             )
@@ -2608,15 +2608,16 @@ class VideoPlayerV3ViewModel(
     }
 
     private suspend fun updateAvailableCodec(preferredCodec: VideoCodec? = null) {
-        if (playData!!.dashVideos.isEmpty()) {
+        val data = playData ?: return
+        val videos = data.playableVideoTracks()
+        if (videos.isEmpty()) {
             availableVideoCodec.swapListWithMainContext(emptyList())
             return
         }
-        if (settings.apiType == ApiType.App && playData!!.codec.isEmpty()) {
+        if (settings.apiType == ApiType.App && data.codec.isEmpty()) {
             // 纠正当前实际播放的编码
-            val videoItem = playData!!.dashVideos
-                .find { it.quality == currentQuality.code }
-                ?: playData!!.dashVideos.first()
+            val videoItem = videos.find { it.quality == currentQuality.code } ?: videos.first()
+            availableVideoCodec.swapListWithMainContext(emptyList())
             withContext(Dispatchers.Main) {
                 currentVideoCodec = VideoCodec.fromCodecId(videoItem.codecId)
             }
@@ -2624,11 +2625,10 @@ class VideoPlayerV3ViewModel(
             return
         }
 
-        val supportedCodec = playData!!.codec
+        val supportedCodec = data.codec
         val codecList = (
             supportedCodec[currentQuality.code].orEmpty() +
-                playData!!.dashVideos
-                    .filter { it.quality == currentQuality.code }
+                videos.filter { it.quality == currentQuality.code }
                     .mapNotNull { it.codecs }
             )
             .mapNotNull { VideoCodec.fromCodecString(it) }
@@ -2709,7 +2709,7 @@ class VideoPlayerV3ViewModel(
             return
         }
 
-        val playableVideos = playData!!.dashVideos.filter { it.baseUrl.isNotBlank() }
+        val playableVideos = playData!!.playableVideoTracks()
         val videoItem = playableVideos.find {
             when (settings.apiType) {
                 ApiType.Web -> it.quality == qn && codec.matchesCodecString(it.codecs)
