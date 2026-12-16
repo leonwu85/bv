@@ -159,20 +159,25 @@ data class Comment(
         fun fromReplyInfo(reply: bilibili.main.community.reply.v1.ReplyInfo): Comment {
             val originalContent = mapGrpcContent(reply.content)
             val translatedContent = mapTranslatedGrpcContent(reply)
+            val basic = reply.memberV2.basic
+            val legacy = reply.member
+            val authorId = reply.mid.takeIf { it > 0 }
+                ?: basic.mid.takeIf { it > 0 }
+                ?: legacy.mid.coerceAtLeast(0)
             return Comment(
                 rpid = reply.id,
                 parentReplyName = reply.parentReplyMember.name,
                 sourceText = reply.hotInfo.fromText.ifBlank { reply.hotInfo.arcTitle },
                 mentions = reply.content.atNameToMidMap,
-                mid = reply.mid,
+                mid = authorId,
                 oid = reply.oid,
                 type = reply.type,
                 parent = reply.parent,
                 content = originalContent.content,
                 member = Member(
-                    mid = reply.mid,
-                    avatar = reply.member.face,
-                    name = reply.member.name
+                    mid = authorId,
+                    avatar = basic.face.ifBlank { legacy.face },
+                    name = basic.name.ifBlank { legacy.name }
                 ),
                 timeDesc = reply.replyControl.timeDesc,
                 emotes = originalContent.emotes,
