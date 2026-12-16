@@ -51,7 +51,7 @@ sealed interface BiliContentLink {
                 value?.startsWith("ss") == true -> value.drop(2).toIntOrNull()?.takeIf { it > 0 }?.let { Season(seasonId = it) }
                 else -> null
             }
-            if (uri.scheme == "bilibili") {
+            if (uri.scheme.equals("bilibili", ignoreCase = true)) {
                 return when (host) {
                     "video" -> (parts.firstOrNull()?.let(::videoId)
                         ?: parts.firstOrNull()?.toLongOrNull()?.takeIf { it > 0 })?.let(::video)
@@ -128,12 +128,19 @@ sealed interface BiliContentLink {
                 else -> text
             })
             uri.takeIf {
-                it.scheme in setOf("https", "http", "bilibili") &&
+                it.scheme?.lowercase() in setOf("https", "http", "bilibili") &&
                     it.rawUserInfo == null && it.port in setOf(-1, 80, 443)
             }
         }.getOrNull()
 
         fun isBilibiliHost(host: String): Boolean = host == "bilibili.com" || host.endsWith(".bilibili.com")
-        fun isShortLink(input: String): Boolean = uri(input)?.host?.lowercase() in setOf("b23.tv", "www.b23.tv")
+        private val shortHosts = setOf("b23.tv", "www.b23.tv", "bili2233.cn")
+
+        fun isShortLink(input: String): Boolean = uri(input)?.let(::isShortLink) == true
+
+        internal fun isShortLink(uri: URI): Boolean =
+            uri.scheme?.lowercase() in setOf("http", "https") &&
+                uri.rawUserInfo == null && uri.port in setOf(-1, 80, 443) &&
+                uri.host?.lowercase() in shortHosts
     }
 }

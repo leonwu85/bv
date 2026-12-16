@@ -25,8 +25,8 @@ object ContentLinkResolver {
 
     internal suspend fun resolve(input: String, redirect: suspend (String) -> String?): BiliContentLink? {
         BiliContentLink.parse(input)?.let { return it }
-        if (!BiliContentLink.isShortLink(input)) return null
         var uri = BiliContentLink.uri(input) ?: return null
+        if (!BiliContentLink.isShortLink(uri)) return null
         val visited = mutableSetOf<String>()
         try {
             repeat(5) {
@@ -35,7 +35,7 @@ object ContentLinkResolver {
                 val next = uri.resolve(location)
                 if (BiliContentLink.uri(next.toString()) == null) return null
                 BiliContentLink.parse(next.toString())?.let { return it }
-                if (!BiliContentLink.isShortLink(next.toString())) return null
+                if (!BiliContentLink.isShortLink(next)) return null
                 uri = next
             }
         } catch (e: CancellationException) {
