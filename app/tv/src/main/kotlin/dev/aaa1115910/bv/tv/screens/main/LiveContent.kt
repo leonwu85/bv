@@ -93,7 +93,17 @@ private enum class LiveFocusLayer {
 private data class LiveFocusRequest(
     val contentKey: String,
     val destination: LiveFocusLayer,
+    val countBeforeLoad: Int? = null,
 )
+
+// The retry button occupies the slot immediately after the last room.
+internal fun liveFocusAfterLoad(previousCount: Int, count: Int, canRetry: Boolean): Int? =
+    when {
+        count > previousCount -> previousCount
+        canRetry -> count
+        count > 0 -> count - 1
+        else -> null
+    }
 
 private const val LIVE_PAGINATION_IDLE_MS = 120L
 
@@ -128,6 +138,23 @@ fun LiveContent(
     val currentListSize = when (liveViewModel.currentTabType) {
         LiveTabType.History -> currentHistoryList.size
         else -> currentRoomList.size
+    }
+
+    val gridItemFocusRequester = remember(currentContentKey) { FocusRequester() }
+    val loading = liveViewModel.loading
+    val canRetry = liveViewModel.needsManualLoad
+    val countBeforeLoad = pendingFocusRequest?.takeIf { it.contentKey == currentContentKey }?.countBeforeLoad
+    val manualLoading = countBeforeLoad != null && loading
+    val targetIndex = countBeforeLoad?.let { liveFocusAfterLoad(it, currentListSize, canRetry) }
+
+    fun loadMoreWithFocus() {
+        if (liveViewModel.loading) return
+        pendingFocusRequest = LiveFocusRequest(currentContentKey, LiveFocusLayer.Content, currentListSize)
+        liveViewModel.loadMore()
+    }
+
+    fun cancelLoadFocus() {
+        if (pendingFocusRequest?.countBeforeLoad != null) pendingFocusRequest = null
     }
 
     // Observe layout in a flow, not in composition: scrolling and measuring must not
@@ -225,7 +252,8 @@ fun LiveContent(
         currentContentKey,
         currentListSize,
         hasSubNav,
-        liveViewModel.loading,
+        loading,
+        canRetry,
         pageActive,
     ) {
         val request = pendingFocusRequest ?: return@LaunchedEffect
@@ -233,19 +261,30 @@ fun LiveContent(
             pendingFocusRequest = null
             return@LaunchedEffect
         }
+        if (request.countBeforeLoad != null && loading) return@LaunchedEffect
         if (request.destination == LiveFocusLayer.Content && currentListSize == 0 &&
-            (liveViewModel.loading || !liveViewModel.needsManualLoad)) {
-            if (!liveViewModel.loading) pendingFocusRequest = null
+            (loading || !canRetry)) {
+            if (!loading) {
+                if (request.countBeforeLoad != null) {
+                    (if (hasSubNav) subNavFocusRequester else navFocusRequester).requestFocusWithRetry()
+                }
+                pendingFocusRequest = null
+            }
             return@LaunchedEffect
         }
         if (request.destination == LiveFocusLayer.SubNav && !hasSubNav) return@LaunchedEffect
         withFrameNanos { }
-        val requester = if (request.destination == LiveFocusLayer.SubNav) {
-            subNavFocusRequester
-        } else {
-            contentFocusRequester
+        val requester = when {
+            request.destination == LiveFocusLayer.SubNav -> subNavFocusRequester
+            targetIndex != null && currentListSize > 0 -> {
+                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                    gridState.scrollToItemIfAvailable(targetIndex)
+                }
+                gridItemFocusRequester
+            }
+            else -> contentFocusRequester
         }
-        requester.requestFocusWithRetry()
+        if (pendingFocusRequest == request) requester.requestFocusWithRetry()
         if (pendingFocusRequest == request) pendingFocusRequest = null
     }
 
@@ -314,6 +353,7 @@ fun LiveContent(
                             .padding(end = 80.dp)
                             .onFocusChanged {
                                 if (it.hasFocus) {
+                                    cancelLoadFocus()
                                     focusLayer = LiveFocusLayer.ParentNav
                                 } else if (focusLayer == LiveFocusLayer.ParentNav) {
                                     focusLayer = null
@@ -383,6 +423,7 @@ fun LiveContent(
                             .padding(end = 80.dp)
                             .onFocusChanged {
                                 if (it.hasFocus) {
+                                    cancelLoadFocus()
                                     focusLayer = LiveFocusLayer.SubNav
                                 } else if (focusLayer == LiveFocusLayer.SubNav) {
                                     focusLayer = null
@@ -429,16 +470,13 @@ fun LiveContent(
                     }
                 }
         ) {
-            if (currentListSize == 0 && liveViewModel.loading) {
+            if (currentListSize == 0 && loading && !manualLoading) {
                 LoadingTip(deferIndicatorUntilInteractionIdle = true)
-            } else if (currentListSize == 0 && liveViewModel.needsManualLoad) {
+            } else if (currentListSize == 0 && (canRetry || manualLoading)) {
                 Button(
                     modifier = Modifier.align(Alignment.Center).focusRequester(contentFocusRequester),
-                    onClick = {
-                        pendingFocusRequest = LiveFocusRequest(currentContentKey, LiveFocusLayer.Content)
-                        liveViewModel.loadMore()
-                    }
-                ) { androidx.tv.material3.Text("暂无可见直播，继续加载") }
+                    onClick = ::loadMoreWithFocus
+                ) { androidx.tv.material3.Text(if (loading) "加载中…" else "暂无可见直播，继续加载") }
             } else if (currentListSize == 0) {
                 // 空状态提示
                 Box(
@@ -512,6 +550,9 @@ fun LiveContent(
                             contentType = { _, _ -> "live_room" }
                         ) { index, room ->
                             LiveRoomCard(
+                                modifier = if (index == targetIndex) {
+                                    Modifier.focusRequester(gridItemFocusRequester)
+                                } else Modifier,
                                 data = room,
                                 loadImages = index < imageLoadLimit,
                                 onClick = {
@@ -527,6 +568,7 @@ fun LiveContent(
                                     )
                                 },
                                 onFocus = {
+                                    cancelLoadFocus()
                                     focusedRoomId = room.roomId
                                     logger.debug { "Focus on room ${room.roomId}" }
                                 }
@@ -534,13 +576,17 @@ fun LiveContent(
                         }
                     }
 
-                    if (liveViewModel.needsManualLoad && !liveViewModel.loading) {
+                    // Keep the focused button mounted while waiting for the next page.
+                    if (manualLoading || (canRetry && !loading)) {
                         item(key = "live_continue") {
-                            Button(onClick = liveViewModel::loadMore) { androidx.tv.material3.Text("继续加载") }
+                            Button(
+                                modifier = if (targetIndex == currentListSize) {
+                                    Modifier.focusRequester(gridItemFocusRequester)
+                                } else Modifier,
+                                onClick = ::loadMoreWithFocus
+                            ) { androidx.tv.material3.Text(if (loading) "加载中…" else "继续加载") }
                         }
-                    }
-                    // 加载中提示
-                    if (liveViewModel.loading) {
+                    } else if (loading) {
                         item(key = "live_loading", contentType = "loading") {
                             LoadingTip(deferIndicatorUntilInteractionIdle = true)
                         }
