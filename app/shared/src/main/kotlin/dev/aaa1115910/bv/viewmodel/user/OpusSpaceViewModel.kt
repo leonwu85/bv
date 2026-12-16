@@ -49,7 +49,7 @@ class OpusSpaceViewModel(private val repository: OpusRepository) : ViewModel() {
             try {
                 if (selected != null) {
                     val response = repository.collection(selected.id)
-                    if (version == generation) collectionItems = response
+                    if (version == generation) collectionItems = response.distinctBy { it.id }
                 } else {
                     val response = repository.space(mid, cursor)
                     if (version != generation) return@launch
