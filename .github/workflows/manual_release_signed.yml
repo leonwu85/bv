@@ -12,7 +12,7 @@ env:
 jobs:
   build-release:
     name: Build Signed Release APK
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
@@ -50,14 +50,14 @@ jobs:
           SIGNING_PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
         run: |
           set -euo pipefail
-          printf '%s' "$SIGNING_PROPERTIES" | base64 -D > signing.properties
+          printf '%s' "$SIGNING_PROPERTIES" | base64 --decode > signing.properties
 
       - name: Add keystore
         env:
           SIGN_KEY: ${{ secrets.SIGN_KEY }}
         run: |
           set -euo pipefail
-          printf '%s' "$SIGN_KEY" | base64 -D > key.jks
+          printf '%s' "$SIGN_KEY" | base64 --decode > key.jks
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
