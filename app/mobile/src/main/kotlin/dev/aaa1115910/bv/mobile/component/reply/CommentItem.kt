@@ -11,9 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +24,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -84,6 +88,7 @@ import com.origeek.imageViewer.previewer.rememberPreviewerState
 import dev.aaa1115910.biliapi.entity.Picture
 import dev.aaa1115910.biliapi.entity.reply.Comment
 import dev.aaa1115910.biliapi.entity.reply.EmoteSize
+import dev.aaa1115910.bv.component.formatReplyLikes
 import dev.aaa1115910.bv.mobile.activities.UserSpaceActivity
 import dev.aaa1115910.bv.mobile.component.videocard.shareText
 import dev.aaa1115910.bv.mobile.theme.BVMobileTheme
@@ -106,7 +111,9 @@ fun CommentItem(
     onShowPreviewer: (newPictures: List<Picture>, afterSetPictures: () -> Unit) -> Unit,
     onReply: (Comment) -> Unit = {},
     onShowReply: (rpid: Long) -> Unit = {},
-    commentViewModel: CommentViewModel = koinViewModel()
+    commentViewModel: CommentViewModel = koinViewModel(),
+    original: Boolean = false,
+    inThread: Boolean = false
 ) {
     if (comment.hotspotTitle != null) {
         var opened by androidx.compose.runtime.remember(comment.rpid) { androidx.compose.runtime.mutableStateOf(false) }
@@ -185,6 +192,13 @@ fun CommentItem(
         }
     }
 
+    val avatarSize = when {
+        inThread -> 30.dp
+        showReplies -> 40.dp
+        else -> 36.dp
+    }
+    val gutter = if (showReplies) 16.dp else 12.dp
+    val actionPadding = if (showReplies) ButtonDefaults.TextButtonContentPadding else PaddingValues(horizontal = 4.dp)
     Surface(
         modifier = modifier.combinedClickable(
             enabled = true,
@@ -194,16 +208,14 @@ fun CommentItem(
         color = containerColor
     ) {
         Column(
-            modifier = Modifier
-                .padding(vertical = 8.dp)
-                .padding(end = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(top = 8.dp, bottom = if (inThread) 4.dp else 8.dp, end = gutter),
+            verticalArrangement = Arrangement.spacedBy(if (inThread) 4.dp else 8.dp)
         ) {
             Row {
                 AsyncImage(
                     modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .size(40.dp)
+                        .padding(horizontal = gutter)
+                        .size(avatarSize)
                         .clip(CircleShape)
                         .background(Color.Gray),
                     model = currentComment.member.avatar,
@@ -215,13 +227,29 @@ fun CommentItem(
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
-                        Text(
-                            modifier = Modifier
-                                .width(200.dp)
-                                .basicMarquee(),
-                            text = currentComment.member.name
-                        )
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                modifier = Modifier.weight(1f, fill = false)
+                                    .then(if (showReplies) Modifier.basicMarquee() else Modifier),
+                                text = currentComment.member.name,
+                                style = if (showReplies) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (original) {
+                                Text(
+                                    "原评",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(5.dp))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = currentComment.attribution,
                             style = MaterialTheme.typography.bodySmall,
@@ -240,7 +268,7 @@ fun CommentItem(
                 }
             }
             Column(
-                modifier = Modifier.padding(start = 72.dp),
+                modifier = Modifier.padding(start = avatarSize + gutter * 2),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CommentText(
@@ -261,13 +289,19 @@ fun CommentItem(
                         onOpenCommentSheet = { onShowReply(currentComment.rpid) }
                     )
                 }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Leave each action its full width even when a branch narrows the text column.
+                val bodyInset = avatarSize + gutter * 2
+                val inset = if (showReplies) bodyInset else (maxWidth - 232.dp).coerceIn(0.dp, bodyInset)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(start = inset),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
                         modifier = Modifier.height(32.dp),
+                        contentPadding = actionPadding,
                         onClick = { onReply(currentComment) }
                     ) {
                         Icon(
@@ -282,7 +316,9 @@ fun CommentItem(
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     TextButton(
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.height(32.dp)
+                            .then(if (showReplies) Modifier else Modifier.width(44.dp)),
+                        contentPadding = actionPadding,
                         enabled = !actionInProgress,
                         onClick = {
                             runCommentMutation(
@@ -308,7 +344,9 @@ fun CommentItem(
                         )
                     }
                     TextButton(
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.height(32.dp)
+                            .then(if (showReplies) Modifier else Modifier.width(76.dp)),
+                        contentPadding = actionPadding,
                         enabled = !actionInProgress,
                         onClick = {
                             runCommentMutation(
@@ -333,8 +371,14 @@ fun CommentItem(
                             tint = color
                         )
                         Text(
-                            modifier = Modifier.padding(start = 4.dp),
-                            text = currentComment.like.takeIf { it > 0 }?.toString() ?: "赞",
+                            modifier = Modifier.padding(start = 4.dp)
+                                .then(if (showReplies) Modifier else Modifier.widthIn(min = 40.dp)),
+                            text = when {
+                                currentComment.like <= 0 -> "赞"
+                                showReplies -> currentComment.like.toString()
+                                else -> formatReplyLikes(currentComment.like)
+                            },
+                            maxLines = 1,
                             style = MaterialTheme.typography.bodySmall,
                             color = color
                         )

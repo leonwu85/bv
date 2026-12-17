@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -98,6 +99,8 @@ import kotlinx.coroutines.launch
 import org.koin.compose.getKoin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+
+internal val CommentPanelShape = AbsoluteRoundedCornerShape(topLeft = 20.dp, bottomLeft = 20.dp)
 
 /**
  * 评论浮层组件
@@ -366,6 +369,8 @@ fun CommentPanel(
             wasSubCommentPanelShown = false
             focusOnLoadingSentinel = false
             selectedCommentRpid = null
+            selectedRootComment = null
+            showSubCommentPanel = false
             // 重置边栏焦点状态，确保下次打开时焦点在评论列表
             focusOnSidebar = false
             scrollToCurrentEpisode = false
@@ -394,7 +399,6 @@ fun CommentPanel(
             // 子评论浮窗刚关闭，需要恢复焦点到之前点击的评论
             if (wasSubCommentPanelShown && hasStableCommentTarget) {
                 var restoredFocusToComment = false
-                delay(300) // 等待动画完成
                 if (comments.isNotEmpty()) {
                     val matchedIndex = selectedCommentRpid?.let { rpid ->
                         comments.indexOfFirst { it.rpid == rpid }
@@ -403,21 +407,17 @@ fun CommentPanel(
                         .coerceIn(0, comments.lastIndex)
                     val targetCommentId = comments[targetIndex].rpid
 
-                    selectedCommentIndex = targetIndex
-                    focusedCommentIndex = targetIndex
-                    listState.scrollToItem(targetIndex)
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    commentFocusRequesters[targetCommentId]?.let { targetFocusRequester ->
-                        targetFocusRequester.requestFocusWithRetry()
-                        delay(80)
-                        targetFocusRequester.requestFocusWithRetry()
-                        restoredFocusToComment = true
+                    // Keep the original viewport when possible. A delayed second request
+                    // would undo a direction key pressed immediately after Back.
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.key == targetCommentId }) {
+                        listState.scrollToItem(targetIndex)
                     }
+                    withFrameNanos { }
+                    restoredFocusToComment = commentFocusRequesters[targetCommentId]
+                        ?.requestFocusWithRetry() == true
                 }
                 if (!restoredFocusToComment) {
-                    delay(100)
-                    requestCommentContentFocus()
+                    focusRequester.requestFocusWithRetry()
                 }
                 focusOnLoadingSentinel = false
                 hasRequestedFocus = true
@@ -459,10 +459,6 @@ fun CommentPanel(
                 focusOnLoadingSentinel = false
             }
         }
-        // 记录子评论浮窗显示状态
-        if (showSubCommentPanel) {
-            wasSubCommentPanelShown = true
-        }
     }
 
     // 懒加载：滚动到底部时加载更多
@@ -496,19 +492,18 @@ fun CommentPanel(
                 } else {
                     Modifier
                         .fillMaxHeight()
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
                         .widthIn(
-                            min = if (showSidebar) 600.dp else 300.dp,
+                            min = if (showSidebar) 600.dp else 320.dp,
                             max = if (showSidebar) 700.dp else 400.dp
                         )
-                        .fillMaxWidth(if (showSidebar) 0.5f else 0.3f)
+                        .fillMaxWidth(if (showSidebar) 0.5f else 0.36f)
                         .clickable(enabled = true, onClick = {}) // 阻止点击穿透
                 }
                     .onBackPressed { handleBack() },
                 colors = SurfaceDefaults.colors(
                     containerColor = Color.Black.copy(alpha = 0.95f)
                 ),
-                shape = if (embedded) RectangleShape else MaterialTheme.shapes.large
+                shape = if (embedded) RectangleShape else CommentPanelShape
             ) {
                 Row(
                     modifier = Modifier
@@ -748,6 +743,7 @@ fun CommentPanel(
                                             selectedCommentIndex = index
                                             selectedCommentRpid = comment.rpid
                                             selectedRootComment = comment
+                                            wasSubCommentPanelShown = true
                                             showSubCommentPanel = true
                                         }
                                     },
@@ -812,13 +808,18 @@ fun CommentPanel(
             type = type,
             description = description,
             modifier = if (embedded) modifier else Modifier,
-            show = showSubCommentPanel,
+            show = show && showSubCommentPanel,
             oid = currentOid,
             rootId = selectedRootComment!!.rpid,
             rootComment = selectedRootComment!!,
             onHide = {
-                showSubCommentPanel = false
-                selectedRootComment = null
+                // A second Back can reach the old focus target before the next frame.
+                if (showSubCommentPanel) {
+                    showSubCommentPanel = false
+                    selectedRootComment = null
+                } else {
+                    handleBack()
+                }
             },
             embedded = embedded
         )

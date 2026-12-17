@@ -1,29 +1,20 @@
 package dev.aaa1115910.bv.mobile.component.reply
 
-import androidx.compose.runtime.collectAsState
-import dev.aaa1115910.bv.repository.LocalUserBlockRepository
-import dev.aaa1115910.bv.repository.withoutBlockedUsers
-import androidx.compose.material3.LinearProgressIndicator
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
-import dev.aaa1115910.bv.component.replyRows
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.BottomSheetScaffoldState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -32,6 +23,7 @@ import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -39,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -49,11 +40,16 @@ import dev.aaa1115910.biliapi.entity.reply.Comment
 import dev.aaa1115910.biliapi.entity.reply.CommentReplyPage
 import dev.aaa1115910.biliapi.entity.reply.CommentSort
 import dev.aaa1115910.biliapi.repositories.VideoDetailRepository
+import dev.aaa1115910.bv.component.replyRows
 import dev.aaa1115910.bv.mobile.settings.MobilePrefs
+import dev.aaa1115910.bv.repository.LocalUserBlockRepository
+import dev.aaa1115910.bv.repository.withoutBlockedUsers
 import dev.aaa1115910.bv.util.OnBottomReached
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.getKoin
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,6 +142,7 @@ fun ReplySheetScaffold(
     val switchCommentSort: (CommentSort) -> Unit = { newSort ->
         sort = newSort
         clearData()
+        listState.requestScrollToItem(0)
         loadMoreReply()
     }
 
@@ -172,67 +169,15 @@ fun ReplySheetScaffold(
                 modifier = Modifier.fillMaxHeight(),
                 state = listState
             ) {
-                if (comment != null) {
-                    item {
-                        CommentItem(
-                            comment = comment!!,
-                            previewerState = previewerState,
-                            onShowPreviewer = onShowPreviewer,
-                            showReplies = false,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            onReply = { onReplyComment(it, it.rpid) }
-                        )
-                    }
+                replyThread(
+                    root = comment, rows = rows, count = repliesCount, tree = tree, sort = sort,
+                    onToggle = { tree = !tree }, onSort = switchCommentSort,
+                    onRefresh = { switchCommentSort(sort) }, previewer = previewerState,
+                    onPreview = onShowPreviewer, onReply = onReplyComment
+                )
+                if (rows.isEmpty() && !loading && !hasNext) item {
+                    Text(if (replies.isEmpty()) "暂无回复" else "回复已过滤", Modifier.padding(16.dp))
                 }
-
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            modifier = Modifier.weight(1f),
-                            text = "回复 $repliesCount",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        TextButton(onClick = { switchCommentSort(sort) }) { Text("刷新") }
-                        TextButton(onClick = { tree = !tree }) { Text(if (tree) "平铺" else "树形") }
-                        TextButton(onClick = {
-                            switchCommentSort(
-                                when (sort) {
-                                    CommentSort.Hot -> CommentSort.Time
-                                    CommentSort.Time -> CommentSort.Hot
-                                    else -> CommentSort.Hot
-                                }
-                            )
-                        }) {
-                            Text(
-                                text = when (sort) {
-                                    CommentSort.Hot -> "按热度"
-                                    CommentSort.Time -> "按时间"
-                                    else -> ""
-                                }
-                            )
-                        }
-                    }
-                }
-
-                items(rows, key = { it.comment.rpid }) { row ->
-                    val reply = row.comment
-                    CommentItem(
-                        modifier = Modifier.padding(start = (row.depth.coerceAtMost(5) * 12).dp),
-                        comment = reply,
-                        previewerState = previewerState,
-                        onShowPreviewer = onShowPreviewer,
-                        showReplies = false,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        onReply = { onReplyComment(it, rpid) }
-                    )
-                }
-
                 if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if ((failed || replies.size > visibleComments.size || rows.isEmpty()) && hasNext && !loading) {
                     item {

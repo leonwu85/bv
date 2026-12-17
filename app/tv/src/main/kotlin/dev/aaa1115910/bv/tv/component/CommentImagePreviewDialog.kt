@@ -2,16 +2,17 @@ package dev.aaa1115910.bv.tv.component
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,19 +25,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Button
@@ -52,7 +54,6 @@ import coil.size.Precision
 import dev.aaa1115910.biliapi.entity.Picture
 import dev.aaa1115910.bv.tv.util.tvImageMemoryPolicy
 import dev.aaa1115910.bv.util.requestFocusWithRetry
-import kotlinx.coroutines.delay
 import kotlin.math.max
 
 @Composable
@@ -75,6 +76,7 @@ fun CommentImagePreviewDialog(
     var offsetY by remember(currentPictureKey) { mutableFloatStateOf(0f) }
     var previewAreaSize by remember { mutableStateOf(IntSize.Zero) }
     val imageFocusRequester = remember { FocusRequester() }
+    val zoomFocusRequester = remember { FocusRequester() }
     val prefetchedIndexes = remember(show, pictures) { mutableSetOf<Int>() }
     val imageLoader = context.imageLoader
     val imageMemoryPolicy = remember(context) { context.tvImageMemoryPolicy() }
@@ -155,10 +157,18 @@ fun CommentImagePreviewDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        LaunchedEffect(imageFocusRequester) { imageFocusRequester.requestFocusWithRetry() }
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.94f),
+                .fillMaxHeight(0.94f)
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.Back && event.key != Key.Escape) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onDismissRequest()
+                    true
+                }
+                .focusProperties { onExit = { cancelFocusChange() } }
+                .focusGroup(),
             colors = SurfaceDefaults.colors(
                 containerColor = Color.Black.copy(alpha = 0.96f)
             ),
@@ -200,7 +210,7 @@ fun CommentImagePreviewDialog(
                             clampOffsets(areaSize = newSize)
                         }
                         .focusRequester(imageFocusRequester)
-                        .focusable()
+                        .focusProperties { down = zoomFocusRequester }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
@@ -222,14 +232,10 @@ fun CommentImagePreviewDialog(
                                     }
                                 }
 
-                                Key.Back, Key.Escape -> {
-                                    onDismissRequest()
-                                    true
-                                }
-
                                 else -> false
                             }
                         }
+                        .focusable()
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
@@ -260,6 +266,7 @@ fun CommentImagePreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Button(
+                        modifier = Modifier.focusRequester(zoomFocusRequester),
                         onClick = {
                             updateScale((scale + 0.25f).coerceAtMost(3f))
                         }
@@ -321,13 +328,6 @@ fun CommentImagePreviewDialog(
                     }
                 }
             }
-        }
-    }
-
-    LaunchedEffect(show) {
-        if (show) {
-            delay(120)
-            imageFocusRequester.requestFocusWithRetry()
         }
     }
 }

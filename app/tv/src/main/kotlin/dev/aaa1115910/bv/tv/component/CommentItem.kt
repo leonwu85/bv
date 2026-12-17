@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.shape.CircleShape
+import dev.aaa1115910.bv.component.formatReplyLikes
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -157,14 +159,21 @@ private fun CommentMainContent(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // 用户名
-            Text(
-                text = comment.member.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = comment.member.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CommentLikes(comment.like, Color.White.copy(alpha = 0.72f))
+            }
 
             // 评论内容（支持表情）
             CommentContent(
@@ -186,7 +195,7 @@ private fun CommentMainContent(
                 modifier = Modifier.padding(top = 2.dp)
             )
 
-            // 底部信息：时间和点赞数
+            // 底部信息：时间和回复数
             Row(
                 modifier = Modifier.padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -198,24 +207,6 @@ private fun CommentMainContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.5f)
                 )
-
-                // 点赞数
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        modifier = Modifier.size(14.dp),
-                        imageVector = androidx.compose.material.icons.Icons.Rounded.ThumbUp,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.5f)
-                    )
-                    Text(
-                        text = formatLikeCount(comment.like),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.5f)
-                    )
-                }
 
                 // 回复数（当没有显示子评论时才显示）
                 if (comment.replies.isEmpty() && comment.repliesCount > 0) {
@@ -239,7 +230,9 @@ fun CommentContent(
     emotes: List<Comment.Emote>,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip
+    overflow: TextOverflow = TextOverflow.Clip,
+    color: Color = Color.White,
+    onOverflow: ((Boolean) -> Unit)? = null
 ) {
     val emoteNameList = emotes.map { it.text }
     val inlineContentMap = emotes.associateWith { emote ->
@@ -270,7 +263,8 @@ fun CommentContent(
         },
         inlineContent = inlineContentMap,
         style = MaterialTheme.typography.bodyMedium,
-        color = Color.White,
+        color = color,
+        onTextLayout = { onOverflow?.invoke(it.hasVisualOverflow) },
         maxLines = maxLines,
         overflow = overflow
     )
@@ -281,7 +275,8 @@ internal fun TranslationHint(
     comment: Comment,
     modifier: Modifier = Modifier,
     isTranslating: Boolean = false,
-    interactive: Boolean = true
+    interactive: Boolean = true,
+    hintColor: Color? = null
 ) {
     val text = when {
         isTranslating -> "翻译中..."
@@ -301,7 +296,7 @@ internal fun TranslationHint(
         text = text,
         modifier = modifier,
         style = MaterialTheme.typography.bodySmall,
-        color = color
+        color = hintColor ?: color
     )
 }
 
@@ -432,13 +427,26 @@ fun CommentPictures(
     }
 }
 
-/**
- * 格式化点赞数
- */
-private fun formatLikeCount(count: Long): String {
-    return when {
-        count >= 10000 -> "${count / 10000}万"
-        else -> count.toString()
+/** Reserve the same count column for every author, including short names and nested replies. */
+@Composable
+internal fun CommentLikes(count: Long, color: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = androidx.compose.material.icons.Icons.Rounded.ThumbUp,
+            contentDescription = "赞",
+            modifier = Modifier.size(13.dp),
+            tint = color
+        )
+        Text(
+            text = formatReplyLikes(count),
+            modifier = Modifier.widthIn(min = 38.dp),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            color = color
+        )
     }
 }
 
