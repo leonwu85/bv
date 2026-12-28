@@ -697,6 +697,13 @@ object Prefs {
     val collapseVideoInfoRelatedVideosFlow: Flow<Boolean>
         get() = dsm.getPreferenceFlow(PrefKeys.prefCollapseVideoInfoRelatedVideosRequest)
 
+    var showVideoDescriptionInline: Boolean
+        get() = runBlocking { showVideoDescriptionInlineFlow.first() }
+        set(value) = runBlocking { dsm.editPreference(PrefKeys.prefShowVideoDescriptionInlineKey, value) }
+
+    val showVideoDescriptionInlineFlow: Flow<Boolean>
+        get() = dsm.getPreferenceFlow(PrefKeys.prefShowVideoDescriptionInlineRequest)
+
     var showDetailPageBackgroundImage: Boolean
         get() = runBlocking {
             dsm.getPreferenceFlow(PrefKeys.prefShowDetailPageBackgroundImageRequest).first()
@@ -1165,6 +1172,7 @@ object PrefKeys {
     val prefGridColumnsKey = intPreferencesKey("grid_columns")
     val prefEnableMainUiAnimationKey = booleanPreferencesKey("enable_main_ui_animation")
     val prefCollapseVideoInfoRelatedVideosKey = booleanPreferencesKey("collapse_video_info_related_videos")
+    val prefShowVideoDescriptionInlineKey = booleanPreferencesKey("show_video_description_inline")
     val prefShowDetailPageBackgroundImageKey = booleanPreferencesKey("show_detail_page_background_image")
     val prefPortraitVideoFixModeKey = intPreferencesKey("portrait_video_fix_mode")
     val prefPlayerShowDebugInfoKey = booleanPreferencesKey("player_show_debug_info")
@@ -1308,6 +1316,7 @@ object PrefKeys {
     val prefGridColumnsRequest = PreferenceRequest(prefGridColumnsKey, 4)
     val prefEnableMainUiAnimationRequest = PreferenceRequest(prefEnableMainUiAnimationKey, false)
     val prefCollapseVideoInfoRelatedVideosRequest = PreferenceRequest(prefCollapseVideoInfoRelatedVideosKey, true)
+    val prefShowVideoDescriptionInlineRequest = PreferenceRequest(prefShowVideoDescriptionInlineKey, true)
     val prefShowDetailPageBackgroundImageRequest = PreferenceRequest(prefShowDetailPageBackgroundImageKey, true)
     val prefPortraitVideoFixModeRequest = PreferenceRequest(prefPortraitVideoFixModeKey, 0)
     val prefPlayerShowDebugInfoRequest = PreferenceRequest(prefPlayerShowDebugInfoKey, false)

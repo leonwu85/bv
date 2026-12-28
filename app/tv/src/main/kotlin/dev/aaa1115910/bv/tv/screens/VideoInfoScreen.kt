@@ -77,11 +77,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -289,6 +293,9 @@ fun VideoInfoScreen(
     var showUGCVideoInfo by remember { mutableStateOf(Prefs.showUGCVideoInfo) }
     val collapseVideoInfoRelatedVideos by Prefs.collapseVideoInfoRelatedVideosFlow.collectAsState(
         Prefs.collapseVideoInfoRelatedVideos
+    )
+    val showVideoDescriptionInline by Prefs.showVideoDescriptionInlineFlow.collectAsState(
+        Prefs.showVideoDescriptionInline
     )
     val showDetailPageBackgroundImage by Prefs.showDetailPageBackgroundImageFlow.collectAsState(
         Prefs.showDetailPageBackgroundImage
@@ -791,6 +798,8 @@ fun VideoInfoScreen(
     } else {
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         val heroHeight = screenHeight * 0.5f
+        val description = videoDetailViewModel.videoDetail?.description.orEmpty().trim()
+        val showDescriptionPreview = showVideoDescriptionInline && description.isNotEmpty()
         val topArgueTips = buildList {
             if (currentDetailTargetIsVertical) {
                 add(context.getString(R.string.video_info_argue_tip_vertical_screen))
@@ -922,6 +931,7 @@ fun VideoInfoScreen(
                         // Hero 信息区
                         item {
                             val videoDetail = videoDetailViewModel.videoDetail!!
+                            val descriptionFocusRequester = remember { FocusRequester() }
                             var coverAspectRatio by remember(videoDetail.cover) {
                                 mutableStateOf(16f / 9f)
                             }
@@ -1087,6 +1097,9 @@ fun VideoInfoScreen(
 
                                     // 按钮行
                                         VideoInfoButtons(
+                                            modifier = Modifier.focusProperties {
+                                                if (showDescriptionPreview) down = descriptionFocusRequester
+                                            },
                                             playButtonFocusRequester = playButtonFocusRequester,
                                             chargeButtonFocusRequester = chargeButtonFocusRequester,
                                             cacheButtonFocusRequester = cacheButtonFocusRequester,
@@ -1159,7 +1172,7 @@ fun VideoInfoScreen(
                                             offlineCacheStatus = currentOfflineCacheState.status,
                                             offlineCacheProgress = currentOfflineCacheState.progress,
                                             onCache = { showOfflineCachePanel = true },
-                                            hasDescription = videoDetail.description.isNotBlank(),
+                                            hasDescription = !showVideoDescriptionInline && description.isNotEmpty(),
                                             onShowDescription = { showDescriptionDialog = true },
                                             onShowComment = { showCommentPanel = true },
                                             hasRelatedVideos = collapseVideoInfoRelatedVideos && videoDetailViewModel.relatedVideos.isNotEmpty(),
@@ -1201,6 +1214,16 @@ fun VideoInfoScreen(
                                         )
                                     }
                                 }
+                            }
+                            if (showDescriptionPreview) {
+                                VideoDescriptionPreview(
+                                    modifier = Modifier
+                                        .padding(top = 8.dp)
+                                        .focusRequester(descriptionFocusRequester)
+                                        .focusProperties { up = playButtonFocusRequester },
+                                    description = description,
+                                    onClick = { showDescriptionDialog = true }
+                                )
                             }
                         }
 
@@ -2292,6 +2315,64 @@ fun ArgueTip(
 }
 
 @Composable
+private fun VideoDescriptionPreview(
+    modifier: Modifier,
+    description: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val fullLines = 5
+    val previewText = remember(description) {
+        description.lineSequence().filterNot { it.isBlank() }.joinToString("\n")
+    }
+    var fadeMask by remember(previewText) { mutableStateOf<Brush?>(null) }
+    Surface(
+        modifier = modifier.padding(horizontal = 36.dp),
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = shape)
+        )
+    ) {
+        Text(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .graphicsLayer {
+                    compositingStrategy = if (fadeMask == null) CompositingStrategy.Auto
+                    else CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    fadeMask?.let { drawRect(brush = it, blendMode = BlendMode.DstIn) }
+                },
+            text = previewText,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = fullLines + 1,
+            overflow = TextOverflow.Clip,
+            onTextLayout = { layout ->
+                fadeMask = if (layout.lineCount > fullLines) {
+                    val top = layout.getLineTop(fullLines)
+                    val height = layout.getLineBottom(fullLines) - top
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startY = top + height * 0.25f,
+                        endY = top + height * 0.75f
+                    )
+                } else null
+            }
+        )
+    }
+}
+
+@Composable
 fun VideoDescriptionDialog(
     modifier: Modifier = Modifier,
     show: Boolean,
@@ -2302,17 +2383,12 @@ fun VideoDescriptionDialog(
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(show) {
-        if (show) {
-            focusRequester.requestFocus()
-        }
-    }
-
     if (show) {
         TvOverlayDialog(
             onDismissRequest = { onHideDialog() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
             Box(
                 modifier = modifier
                     .fillMaxWidth(0.6f)
@@ -2361,7 +2437,6 @@ fun VideoDescriptionDialog(
                     LazyColumn(
                         modifier = Modifier
                             .heightIn(max = 320.dp)
-                            .focusable()
                             .focusRequester(focusRequester)
                             .onKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown) {
@@ -2381,7 +2456,8 @@ fun VideoDescriptionDialog(
                                 } else {
                                     false
                                 }
-                            },
+                            }
+                            .focusable(),
                         state = state
                     ) {
                         item {

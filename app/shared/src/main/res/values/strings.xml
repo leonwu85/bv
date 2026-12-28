@@ -340,6 +340,8 @@
     <string name="settings_ui_main_animation_text">关闭后禁用主界面页面切换动画，并缩短导航焦点等待时间</string>
     <string name="settings_ui_collapse_video_info_related_title">折叠详情页推荐视频</string>
     <string name="settings_ui_collapse_video_info_related_text">关闭后在详情页底部直接显示推荐视频列表</string>
+    <string name="settings_ui_video_description_inline_title">详情页直接显示视频简介</string>
+    <string name="settings_ui_video_description_inline_text">开启后在播放按钮下方显示简介，关闭后通过简介按钮或“更多”查看</string>
     <string name="settings_ui_detail_background_title">详情页显示背景图片</string>
     <string name="settings_ui_detail_background_text">关闭后使用渐变深色背景</string>
     <string name="settings_ui_home_nav_default_tag">默认</string>

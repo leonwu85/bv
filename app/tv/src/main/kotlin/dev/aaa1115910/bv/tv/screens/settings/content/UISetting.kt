@@ -98,6 +98,9 @@ fun UISetting(
     val collapseVideoInfoRelatedVideos by Prefs.collapseVideoInfoRelatedVideosFlow.collectAsState(
         Prefs.collapseVideoInfoRelatedVideos
     )
+    val showVideoDescriptionInline by Prefs.showVideoDescriptionInlineFlow.collectAsState(
+        Prefs.showVideoDescriptionInline
+    )
     val showDetailPageBackgroundImage by Prefs.showDetailPageBackgroundImageFlow.collectAsState(
         Prefs.showDetailPageBackgroundImage
     )
@@ -190,6 +193,14 @@ fun UISetting(
                         supportText = stringResource(R.string.settings_ui_collapse_video_info_related_text),
                         checked = collapseVideoInfoRelatedVideos,
                         onCheckedChange = { Prefs.collapseVideoInfoRelatedVideos = it }
+                    )
+                }
+                item {
+                    SettingSwitchListItem(
+                        title = stringResource(R.string.settings_ui_video_description_inline_title),
+                        supportText = stringResource(R.string.settings_ui_video_description_inline_text),
+                        checked = showVideoDescriptionInline,
+                        onCheckedChange = { Prefs.showVideoDescriptionInline = it }
                     )
                 }
                 item {
