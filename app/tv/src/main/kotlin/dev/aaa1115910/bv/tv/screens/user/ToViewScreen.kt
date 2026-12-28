@@ -66,6 +66,7 @@ import dev.aaa1115910.bv.entity.proxy.ProxyArea
 import dev.aaa1115910.bv.tv.R as TvR
 import dev.aaa1115910.bv.tv.activities.video.UpInfoActivity
 import dev.aaa1115910.bv.tv.activities.video.VideoInfoActivity
+import dev.aaa1115910.bv.tv.manager.VideoUserActionManager
 import dev.aaa1115910.bv.tv.util.ProvideListBringIntoViewSpec
 import dev.aaa1115910.bv.util.Prefs
 import dev.aaa1115910.bv.util.requestFocus
@@ -109,7 +110,12 @@ fun ToViewScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(VideoUserActionManager.toViewNeedsRefresh) {
+        if (VideoUserActionManager.toViewNeedsRefresh) {
+            ToViewViewModel.clearData()
+            VideoUserActionManager.toViewNeedsRefresh = false
+            return@LaunchedEffect
+        }
         // 与预加载共存：已有数据或加载中则不再 clear + 重拉，避免重复 key
         if (ToViewViewModel.histories.isEmpty() && !ToViewViewModel.updating) {
             ToViewViewModel.update()
@@ -284,6 +290,7 @@ fun ToViewScreen(
                                         VideoInfoActivity.actionStart(
                                             context = context,
                                             aid = item.avid,
+                                            fromToView = true,
                                             proxyArea = ProxyArea.checkProxyArea(item.title)
                                         )
                                     }

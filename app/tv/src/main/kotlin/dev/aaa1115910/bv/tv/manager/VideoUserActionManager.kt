@@ -1,5 +1,8 @@
 package dev.aaa1115910.bv.tv.manager
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.aaa1115910.biliapi.entity.FavoriteFolderMetadata
 import dev.aaa1115910.biliapi.repositories.CoinRepository
 import dev.aaa1115910.biliapi.repositories.FavoriteRepository
@@ -26,6 +29,8 @@ data class VideoActionState(
  * Network operations delegate to repositories from Koin and update the corresponding flow on success.
  */
 object VideoUserActionManager {
+    var toViewNeedsRefresh by mutableStateOf(false)
+
     // key = Pair(uid, aid)
     private val stateMap = mutableMapOf<Pair<Long, Long>, MutableStateFlow<VideoActionState>>()
 

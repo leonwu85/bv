@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WatchLater
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,12 +60,14 @@ import dev.aaa1115910.biliapi.entity.FavoriteFolderMetadata
 import dev.aaa1115910.bv.R
 import dev.aaa1115910.bv.offline.OfflineVideoCacheStatus
 import dev.aaa1115910.bv.util.formatHourMinSec
+import dev.aaa1115910.bv.viewmodel.video.VideoInfoState
 
 private enum class VideoInfoAction {
     Like,
     Favorite,
     Coin,
     Cache,
+    ToView,
     Charge,
     Description,
     Comment,
@@ -83,6 +86,7 @@ private fun VideoInfoAction.buttonWidth(cacheStatus: OfflineVideoCacheStatus): D
         OfflineVideoCacheStatus.DownloadingDanmaku -> 116.dp
         else -> 72.dp
     }
+    VideoInfoAction.ToView -> 86.dp
     VideoInfoAction.Charge -> 92.dp
     VideoInfoAction.Description,
     VideoInfoAction.Comment,
@@ -112,6 +116,9 @@ fun VideoInfoButtons(
     favoriteFolderIds: List<Long> = emptyList(),
     onAddToDefaultFavoriteFolder: () -> Unit = {},
     onUpdateFavoriteFolders: (List<Long>) -> Unit = {},
+    inToView: Boolean,
+    toViewState: VideoInfoState,
+    onToggleToView: () -> Unit,
     offlineCacheStatus: OfflineVideoCacheStatus = OfflineVideoCacheStatus.Idle,
     offlineCacheProgress: Float = 0f,
     onCache: () -> Unit = {},
@@ -130,6 +137,16 @@ fun VideoInfoButtons(
     val moreButtonWidth = 78.dp
     val moreMenuFocusRequester = remember { FocusRequester() }
     var showMoreActions by remember { mutableStateOf(false) }
+    val toViewLabel = when (toViewState) {
+        VideoInfoState.Loading -> "查询中"
+        VideoInfoState.Error -> "重试"
+        VideoInfoState.Success -> if (inToView) "已添加" else stringResource(R.string.main_user_feature_later)
+    }
+    val toViewMenuLabel = when (toViewState) {
+        VideoInfoState.Loading -> "正在查询稍后再看"
+        VideoInfoState.Error -> "重新查询稍后再看"
+        VideoInfoState.Success -> if (inToView) stringResource(R.string.toview_menu_delete) else toViewLabel
+    }
 
     val mandatoryActions = buildList {
         if (isLogin) {
@@ -140,6 +157,7 @@ fun VideoInfoButtons(
         add(VideoInfoAction.Cache)
     }
     val optionalActions = buildList {
+        if (isLogin) add(VideoInfoAction.ToView)
         if (showChargeButton) add(VideoInfoAction.Charge)
         if (hasDescription) add(VideoInfoAction.Description)
         add(VideoInfoAction.Comment)
@@ -247,6 +265,27 @@ fun VideoInfoButtons(
                         border = outlinedBorder,
                         contentPadding = outlinedContentPadding
                     )
+                    VideoInfoAction.ToView -> OutlinedButton(
+                        modifier = actionModifier,
+                        onClick = onToggleToView,
+                        enabled = toViewState != VideoInfoState.Loading,
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        contentPadding = outlinedContentPadding
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WatchLater,
+                                contentDescription = toViewMenuLabel.takeIf { it != toViewLabel },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(text = toViewLabel, maxLines = 1)
+                        }
+                    }
                     VideoInfoAction.Charge -> OutlinedButton(
                         modifier = actionModifier.focusRequester(chargeButtonFocusRequester),
                         onClick = onCharge,
@@ -306,12 +345,17 @@ fun VideoInfoButtons(
                         MoreActionsPopup(
                             actions = overflowActions,
                             isCoin = isCoin,
+                            toViewMenuLabel = toViewMenuLabel,
                             firstItemFocusRequester = moreMenuFocusRequester,
                             onDismissRequest = { showMoreActions = false },
                             onAction = { action ->
+                                if (action == VideoInfoAction.ToView && toViewState == VideoInfoState.Loading) {
+                                    return@MoreActionsPopup
+                                }
                                 showMoreActions = false
                                 when (action) {
                                     VideoInfoAction.Coin -> onAddCoin()
+                                    VideoInfoAction.ToView -> onToggleToView()
                                     VideoInfoAction.Charge -> onCharge()
                                     VideoInfoAction.Description -> onShowDescription()
                                     VideoInfoAction.Comment -> onShowComment()
@@ -337,6 +381,7 @@ fun VideoInfoButtons(
 private fun MoreActionsPopup(
     actions: List<VideoInfoAction>,
     isCoin: Boolean,
+    toViewMenuLabel: String,
     firstItemFocusRequester: FocusRequester,
     onDismissRequest: () -> Unit,
     onAction: (VideoInfoAction) -> Unit,
@@ -400,6 +445,7 @@ private fun MoreActionsPopup(
                                     ),
                                 action = action,
                                 isCoin = isCoin,
+                                toViewMenuLabel = toViewMenuLabel,
                                 onClick = { onAction(action) }
                             )
                         }
@@ -489,6 +535,7 @@ private fun OverflowActionButton(
     modifier: Modifier,
     action: VideoInfoAction,
     isCoin: Boolean,
+    toViewMenuLabel: String,
     onClick: () -> Unit,
 ) {
     OutlinedButton(
@@ -498,6 +545,7 @@ private fun OverflowActionButton(
     ) {
         val icon = when (action) {
             VideoInfoAction.Coin -> Icons.Rounded.Paid
+            VideoInfoAction.ToView -> Icons.Rounded.WatchLater
             VideoInfoAction.Description -> Icons.Rounded.Info
             VideoInfoAction.Comment -> Icons.Rounded.ChatBubbleOutline
             VideoInfoAction.Related -> Icons.Rounded.VideoLibrary
@@ -513,6 +561,7 @@ private fun OverflowActionButton(
             Text(
                 text = when (action) {
                     VideoInfoAction.Coin -> if (isCoin) "已投币" else "投币"
+                    VideoInfoAction.ToView -> toViewMenuLabel
                     VideoInfoAction.Charge -> "前往充电"
                     VideoInfoAction.Description -> "查看简介"
                     VideoInfoAction.Comment -> "查看评论"

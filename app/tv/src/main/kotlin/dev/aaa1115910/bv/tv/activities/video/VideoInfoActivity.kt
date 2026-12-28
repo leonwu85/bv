@@ -26,7 +26,8 @@ class VideoInfoActivity : TvComponentActivity() {
             fromSeason: Boolean = false,
             fromPlayer: Boolean = false,
             audioOnlyMode: Boolean = false,
-            proxyArea: ProxyArea = ProxyArea.MainLand
+            proxyArea: ProxyArea = ProxyArea.MainLand,
+            fromToView: Boolean = false
         ) {
             if (!fromSeason && !fromPlayer && !Prefs.showUGCVideoInfo) {
                 launchDirectPlayerActivity(
@@ -45,6 +46,7 @@ class VideoInfoActivity : TvComponentActivity() {
                     putExtra("cid", cid)
                     putExtra("fromSeason", fromSeason)
                     putExtra("fromPlayer", fromPlayer)
+                    putExtra("fromToView", fromToView)
                     putExtra("audioOnlyMode", audioOnlyMode)
                     putExtra("proxy_area", proxyArea.ordinal)
                 }
