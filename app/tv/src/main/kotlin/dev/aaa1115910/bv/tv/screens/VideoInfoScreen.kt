@@ -77,11 +77,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -186,6 +190,7 @@ import dev.aaa1115910.bv.viewmodel.video.VideoDetailViewModel
 import dev.aaa1115910.bv.viewmodel.video.VideoInfoState
 import dev.aaa1115910.bv.viewmodel.VideoPlayerV3ViewModel
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -289,6 +294,9 @@ fun VideoInfoScreen(
     val collapseVideoInfoRelatedVideos by Prefs.collapseVideoInfoRelatedVideosFlow.collectAsState(
         Prefs.collapseVideoInfoRelatedVideos
     )
+    val showVideoDescriptionInline by Prefs.showVideoDescriptionInlineFlow.collectAsState(
+        Prefs.showVideoDescriptionInline
+    )
     val showDetailPageBackgroundImage by Prefs.showDetailPageBackgroundImageFlow.collectAsState(
         Prefs.showDetailPageBackgroundImage
     )
@@ -357,6 +365,7 @@ fun VideoInfoScreen(
     }
 
     var favorited by remember { mutableStateOf(false) }
+    var toViewState by remember { mutableStateOf(VideoInfoState.Loading) }
     // local copies for like / coin sync
     var liked by remember { mutableStateOf(false) }
     var isCoin by remember { mutableStateOf(false) }
@@ -557,6 +566,36 @@ fun VideoInfoScreen(
         }
     }
 
+    fun refreshToView(aid: Long) {
+        toViewState = VideoInfoState.Loading
+        scope.launch {
+            try {
+                videoDetailViewModel.refreshToView(aid)
+                toViewState = VideoInfoState.Success
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.fWarn { "Check toview for av$aid failed: ${e.message}" }
+                toViewState = VideoInfoState.Error
+            }
+        }
+    }
+
+    fun onToViewClick() {
+        when (toViewState) {
+            VideoInfoState.Loading -> return
+            VideoInfoState.Error -> refreshToView(aid)
+            VideoInfoState.Success -> scope.launch {
+                videoDetailViewModel.toggleToView()
+                    .onSuccess {
+                        VideoUserActionManager.toViewNeedsRefresh = true
+                        it.toast(context)
+                    }
+                    .onFailure { (it.localizedMessage ?: "操作失败").toast(context) }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (intent.hasExtra("aid")) {
             val aid = intent.getLongExtra("aid", 170001)
@@ -565,6 +604,14 @@ fun VideoInfoScreen(
             intentCid = cid
             fromSeason = intent.getBooleanExtra("fromSeason", false)
             fromPlayer = intent.getBooleanExtra("fromPlayer", false)
+            if (Prefs.isLogin && showUGCVideoInfo && !fromSeason) {
+                if (intent.getBooleanExtra("fromToView", false) && videoDetailViewModel.videoDetail == null) {
+                    videoDetailViewModel.setInToView(true)
+                    toViewState = VideoInfoState.Success
+                } else {
+                    refreshToView(aid)
+                }
+            }
             audioOnlyMode = intent.getBooleanExtra("audioOnlyMode", false)
             proxyArea = ProxyArea.entries[intent.getIntExtra("proxy_area", 0)]
             //获取视频信息
@@ -751,6 +798,8 @@ fun VideoInfoScreen(
     } else {
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         val heroHeight = screenHeight * 0.5f
+        val description = videoDetailViewModel.videoDetail?.description.orEmpty().trim()
+        val showDescriptionPreview = showVideoDescriptionInline && description.isNotEmpty()
         val topArgueTips = buildList {
             if (currentDetailTargetIsVertical) {
                 add(context.getString(R.string.video_info_argue_tip_vertical_screen))
@@ -882,6 +931,7 @@ fun VideoInfoScreen(
                         // Hero 信息区
                         item {
                             val videoDetail = videoDetailViewModel.videoDetail!!
+                            val descriptionFocusRequester = remember { FocusRequester() }
                             var coverAspectRatio by remember(videoDetail.cover) {
                                 mutableStateOf(16f / 9f)
                             }
@@ -1047,6 +1097,9 @@ fun VideoInfoScreen(
 
                                     // 按钮行
                                         VideoInfoButtons(
+                                            modifier = Modifier.focusProperties {
+                                                if (showDescriptionPreview) down = descriptionFocusRequester
+                                            },
                                             playButtonFocusRequester = playButtonFocusRequester,
                                             chargeButtonFocusRequester = chargeButtonFocusRequester,
                                             cacheButtonFocusRequester = cacheButtonFocusRequester,
@@ -1113,10 +1166,13 @@ fun VideoInfoScreen(
                                                     "已取消收藏".toast(context)
                                                 }
                                             },
+                                            inToView = videoDetailViewModel.inToView,
+                                            toViewState = toViewState,
+                                            onToggleToView = ::onToViewClick,
                                             offlineCacheStatus = currentOfflineCacheState.status,
                                             offlineCacheProgress = currentOfflineCacheState.progress,
                                             onCache = { showOfflineCachePanel = true },
-                                            hasDescription = videoDetail.description.isNotBlank(),
+                                            hasDescription = !showVideoDescriptionInline && description.isNotEmpty(),
                                             onShowDescription = { showDescriptionDialog = true },
                                             onShowComment = { showCommentPanel = true },
                                             hasRelatedVideos = collapseVideoInfoRelatedVideos && videoDetailViewModel.relatedVideos.isNotEmpty(),
@@ -1158,6 +1214,16 @@ fun VideoInfoScreen(
                                         )
                                     }
                                 }
+                            }
+                            if (showDescriptionPreview) {
+                                VideoDescriptionPreview(
+                                    modifier = Modifier
+                                        .padding(top = 8.dp)
+                                        .focusRequester(descriptionFocusRequester)
+                                        .focusProperties { up = playButtonFocusRequester },
+                                    description = description,
+                                    onClick = { showDescriptionDialog = true }
+                                )
                             }
                         }
 
@@ -2249,6 +2315,64 @@ fun ArgueTip(
 }
 
 @Composable
+private fun VideoDescriptionPreview(
+    modifier: Modifier,
+    description: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val fullLines = 5
+    val previewText = remember(description) {
+        description.lineSequence().filterNot { it.isBlank() }.joinToString("\n")
+    }
+    var fadeMask by remember(previewText) { mutableStateOf<Brush?>(null) }
+    Surface(
+        modifier = modifier.padding(horizontal = 36.dp),
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = shape)
+        )
+    ) {
+        Text(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .graphicsLayer {
+                    compositingStrategy = if (fadeMask == null) CompositingStrategy.Auto
+                    else CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    fadeMask?.let { drawRect(brush = it, blendMode = BlendMode.DstIn) }
+                },
+            text = previewText,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = fullLines + 1,
+            overflow = TextOverflow.Clip,
+            onTextLayout = { layout ->
+                fadeMask = if (layout.lineCount > fullLines) {
+                    val top = layout.getLineTop(fullLines)
+                    val height = layout.getLineBottom(fullLines) - top
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startY = top + height * 0.25f,
+                        endY = top + height * 0.75f
+                    )
+                } else null
+            }
+        )
+    }
+}
+
+@Composable
 fun VideoDescriptionDialog(
     modifier: Modifier = Modifier,
     show: Boolean,
@@ -2259,17 +2383,12 @@ fun VideoDescriptionDialog(
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(show) {
-        if (show) {
-            focusRequester.requestFocus()
-        }
-    }
-
     if (show) {
         TvOverlayDialog(
             onDismissRequest = { onHideDialog() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
             Box(
                 modifier = modifier
                     .fillMaxWidth(0.6f)
@@ -2318,7 +2437,6 @@ fun VideoDescriptionDialog(
                     LazyColumn(
                         modifier = Modifier
                             .heightIn(max = 320.dp)
-                            .focusable()
                             .focusRequester(focusRequester)
                             .onKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown) {
@@ -2338,7 +2456,8 @@ fun VideoDescriptionDialog(
                                 } else {
                                     false
                                 }
-                            },
+                            }
+                            .focusable(),
                         state = state
                     ) {
                         item {

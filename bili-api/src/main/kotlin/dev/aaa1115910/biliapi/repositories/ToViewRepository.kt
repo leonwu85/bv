@@ -26,7 +26,6 @@ class ToViewRepository(
                     // viewAt = cursor,
                     sessData = authRepository.sessionData!!,
                 ).getResponseData()
-                print(data)
                 ToViewData.fromToViewResponse(data)
             }
 

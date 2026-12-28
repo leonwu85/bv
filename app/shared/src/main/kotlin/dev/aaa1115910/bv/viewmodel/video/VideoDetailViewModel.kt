@@ -384,6 +384,14 @@ class VideoDetailViewModel(
         }
     }
 
+    suspend fun refreshToView(aid: Long) {
+        val added = withContext(Dispatchers.IO) {
+            toViewRepository.getToView(cursor = 0L, preferApiType = Prefs.apiType)
+                .data.any { it.oid == aid }
+        }
+        setInToView(added)
+    }
+
     suspend fun setInToView(value: Boolean) {
         withContext(Dispatchers.Main) {
             inToView = value
